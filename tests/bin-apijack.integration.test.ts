@@ -15,10 +15,14 @@ interface RunResult {
     exitCode: number;
 }
 
-async function runBin(args: string[]): Promise<RunResult> {
+async function runBin(
+    args: string[],
+    env: Record<string, string> = {},
+    wrap: (cmd: string[]) => string[] = cmd => cmd,
+): Promise<RunResult> {
     // process.execPath is the bun binary running this test — using it directly
     // avoids a `bun` lookup on PATH and matches the runtime that owns these tests.
-    const proc = Bun.spawn([process.execPath, binPath, ...args], {
+    const proc = Bun.spawn(wrap([process.execPath, binPath, ...args]), {
         cwd: projectRoot,
         stdout: 'pipe',
         stderr: 'pipe',
@@ -33,6 +37,7 @@ async function runBin(args: string[]): Promise<RunResult> {
             APIJACK_URL: 'http://localhost:9999',
             APIJACK_USER: 'fixture-user',
             APIJACK_PASS: 'fixture-pass',
+            ...env,
         },
     });
     const stdout = await new Response(proc.stdout).text();
@@ -90,6 +95,55 @@ export default (program, ctx) => {
         process.stdout.write('AUTH_HEADER=' + (ctx?.session?.headers?.['X-Test-Auth'] ?? 'MISSING') + '\\n');
     });
 };
+`,
+    );
+
+    // Commands that fail the two ways a real one does: the generated client's
+    // thrown API response, and an ordinary Error.
+    writeFileSync(
+        join(apijackDir, 'commands', 'api-fail.ts'),
+        `export default (program) => {
+    program.command('api-fail <status>').action((status) => {
+        throw { status: Number(status), body: '{"type":"ServerError","message":"boom"}' };
+    });
+};
+`,
+    );
+    writeFileSync(
+        join(apijackDir, 'commands', 'large-api-fail.ts'),
+        `export default (program) => {
+    program.command('large-api-fail').action(() => {
+        throw { status: 500, body: JSON.stringify({ message: 'x'.repeat(100000) }) };
+    });
+};
+`,
+    );
+    writeFileSync(
+        join(apijackDir, 'commands', 'plain-fail.ts'),
+        `export default (program) => {
+    program.command('plain-fail').action(() => {
+        throw new Error('plain failure');
+    });
+};
+`,
+    );
+
+    // Prints more than a pipe buffer on stdout, then fails.
+    writeFileSync(
+        join(apijackDir, 'commands', 'print-then-fail.ts'),
+        `export default (program) => {
+    program.command('print-then-fail').action(() => {
+        process.stdout.write('x'.repeat(190000) + '\\n');
+        throw new Error('failed after printing');
+    });
+};
+`,
+    );
+
+    // Project error hint — advice for an error this CLI recognizes.
+    writeFileSync(
+        join(apijackDir, 'error-hint.ts'),
+        `export default (error) => (error?.status === 503 ? 'the fixture server is restarting' : undefined);
 `,
     );
 
@@ -206,6 +260,50 @@ describe('bin/apijack.ts boot-time .apijack/* registration', () => {
         const result = await runBin(['auth-probe']);
         expect(result.exitCode).toBe(0);
         expect(result.stdout).toContain('AUTH_HEADER=AUTHED_BY_FIXTURE');
+    });
+});
+
+describe('bin/apijack.ts failed commands', () => {
+    // The fixture plugin has no package to self-report, which warns on every run.
+    const errorOutput = (stderr: string) => stderr.split('\n').filter(l => !l.startsWith('Warning: plugin')).join('\n');
+
+    test('a failed API response is one JSON object on stderr, with nothing on stdout', async () => {
+        const { stdout, stderr, exitCode } = await runBin(['api-fail', '500']);
+        expect(exitCode).toBe(1);
+        expect(stdout).toBe('');
+        expect(JSON.parse(errorOutput(stderr)))
+            .toEqual({ status: 500, body: { type: 'ServerError', message: 'boom' } });
+    });
+
+    // The pipeline needs a POSIX shell.
+    test.skipIf(process.platform === 'win32')('an error larger than a pipe buffer arrives whole, even to a reader that starts late', async () => {
+        // The late reader leaves the pipe full when the CLI is ready to exit; exiting then would cut the rest off.
+        const { stdout } = await runBin(['large-api-fail'], {}, cmd => ['sh', '-c', '"$@" 2>&1 | (sleep 0.3; cat)', 'sh', ...cmd]);
+        expect(JSON.parse(errorOutput(stdout)).body.message).toHaveLength(100000);
+    });
+
+    test.skipIf(process.platform === 'win32')('what a command printed before it failed still arrives whole', async () => {
+        const { stdout } = await runBin(['print-then-fail'], {}, cmd => ['sh', '-c', '"$@" 2>/dev/null | (sleep 0.3; wc -c)', 'sh', ...cmd]);
+        expect(Number(stdout.trim())).toBe(190001);
+    });
+
+    test('error-hint.ts adds its advice to an error it recognizes', async () => {
+        const { stderr, exitCode } = await runBin(['api-fail', '503']);
+        expect(exitCode).toBe(1);
+        expect(JSON.parse(errorOutput(stderr)).hint).toBe('the fixture server is restarting');
+    });
+
+    test('any other error is one line, without a stack trace', async () => {
+        const { stdout, stderr, exitCode } = await runBin(['plain-fail']);
+        expect(exitCode).toBe(1);
+        expect(stdout).toBe('');
+        expect(errorOutput(stderr)).toBe('error: plain failure\n');
+    });
+
+    test('APIJACK_DEBUG keeps the stack trace', async () => {
+        const { stderr, exitCode } = await runBin(['plain-fail'], { APIJACK_DEBUG: '1' });
+        expect(exitCode).toBe(1);
+        expect(stderr).toContain('plain-fail.ts');
     });
 });
 

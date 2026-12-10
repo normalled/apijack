@@ -1,5 +1,6 @@
 import type { Command } from 'commander';
 import type { AuthStrategy, AuthSession, ResolvedAuth, SessionAuthConfig } from './auth/types';
+import type { ErrorHint } from './cli-error';
 
 export interface CliContext {
     client: unknown;
@@ -61,6 +62,10 @@ export interface CliOptions {
     skillsDir?: string;
     /** Ship apijack's built-in skills alongside `skillsDir`. Default true. */
     builtinSkills?: boolean;
+    /** This CLI's advice for an error it recognizes, added to what `main()` prints
+     *  for a failed command. Gets the error as thrown (`{ status, body }` for a
+     *  failed API response); returns the advice, or undefined. */
+    errorHint?: ErrorHint;
 }
 
 /** Built-in commands a CLI can turn off via `disableCommands`. */

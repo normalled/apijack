@@ -49,6 +49,7 @@ import { resolveRequestHeaders } from './auth/resolve-headers';
 import { resolveRefreshWiring } from './auth/refresh-wiring';
 import type { SessionAuthConfig } from './auth/types';
 import { loadPreRequestHook } from './pre-request';
+import { formatCliError } from './cli-error';
 import type { RoutineResult } from './routine/executor';
 import { executeRoutine } from './routine/executor';
 import { loadRoutineFile, validateRoutine } from './routine/loader';
@@ -73,6 +74,9 @@ export interface Cli {
     resolver(name: string, handler: CustomResolver): void;
     use(plugin: ApijackPlugin): void;
     run(): Promise<void>;
+    /** `run()` for a process entry point: a failed command prints one readable error
+     *  on stderr (see `formatCliError`) and exits 1, where `run()` rejects. */
+    main(): Promise<void>;
     runRoutine(name: string, opts?: RunRoutineOptions): Promise<RoutineResult>;
 }
 
@@ -1245,6 +1249,24 @@ export function createCli(options: CliOptions): Cli {
             }
 
             await program.parseAsync();
+        },
+
+        async main(): Promise<void> {
+            try {
+                await cli.run();
+            } catch (error) {
+                // The runtime's own uncaught-error dump, stack trace included.
+                if (process.env.APIJACK_DEBUG) throw error;
+
+                const report = `${formatCliError(error, options.errorHint)}\n`;
+
+                // Exit only once both streams have taken everything: exiting right after a
+                // write drops whatever a full pipe had not taken yet. Ending stdout first
+                // flushes what the command printed before it failed.
+                await new Promise<never>(() => {
+                    process.stdout.end(() => process.stderr.write(report, () => process.exit(1)));
+                });
+            }
         },
     };
 
