@@ -3,6 +3,7 @@ import { join, basename } from 'path';
 import type { AuthStrategy, SessionAuthConfig } from './auth/types';
 import { BUILTIN_RESOLVER_NAMES } from './routine/resolver';
 import type { CommandRegistrar, DispatcherHandler, CustomResolver, ApijackPlugin } from './types';
+import type { ErrorHint } from './cli-error';
 
 export interface ProjectAuth {
     strategy: AuthStrategy | null;
@@ -155,5 +156,22 @@ export async function loadProjectPlugins(
         );
     } catch {
         return [];
+    }
+}
+
+/** `.apijack/error-hint.ts` — default export gives the CLI's own advice for an error it recognizes. */
+export async function loadProjectErrorHint(apijackDir: string): Promise<ErrorHint | undefined> {
+    const hintPath = join(apijackDir, 'error-hint.ts');
+
+    if (!existsSync(hintPath)) return undefined;
+
+    try {
+        const hint = (await import(hintPath)).default;
+
+        return typeof hint === 'function' ? hint : undefined;
+    } catch (err) {
+        process.stderr.write(`Warning: failed to load error hint from ${hintPath}: ${err}\n`);
+
+        return undefined;
     }
 }

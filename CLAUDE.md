@@ -18,6 +18,17 @@ const cli = createCli({
 await cli.run();
 ```
 
+## Failed commands
+
+A command that fails by throwing exits 1 and reports the error on stderr, after anything it had already printed on stdout:
+
+- A failed API response is a single JSON object, `{ "status": 500, "body": { ... } }`, with the response body parsed when it is JSON.
+- Anything else is `error: <message>`, with no stack trace (a failed connection also names the URL).
+- A CLI can add advice for an error it recognizes, through `.apijack/error-hint.ts` (default export) or `createCli({ errorHint })`. The function gets the error as thrown and returns a string, which becomes the JSON object's `hint` field or a `hint: ...` line after the message. A hint function that throws is ignored.
+- Setting `APIJACK_DEBUG` (to anything) skips all of this and lets the runtime print the uncaught error with its stack trace.
+
+`cli.run()` still rejects on failure. `cli.main()` is `run()` plus this reporting, and is what `bin/apijack.ts` calls; a CLI with its own entry point calls `await cli.main()` to get the same output, or uses the exported `formatCliError(error, errorHint?)` itself.
+
 ## Code Generation
 
 Run `<cli> generate` against a live API to produce:
@@ -267,6 +278,7 @@ The `.apijack/` directory at a project root is auto-loaded when the CLI runs ins
 | `.apijack/dispatchers/<name>.ts` | Handle non-API commands invoked from routines (`default: (args, posArgs, ctx) => Promise<unknown>`) |
 | `.apijack/resolvers/<name>.ts` | Custom `$_*(...)` routine functions |
 | `.apijack/auth.ts` | Project-level `AuthStrategy` and optional `onChallenge` |
+| `.apijack/error-hint.ts` | Advice for an error the CLI recognizes (`default: (error) => string \| undefined`; see "Failed commands") |
 | `.apijack/plugins.ts` | Project-level plugin registrations (`default: ApijackPlugin[]` — each entry passed to `cli.use(...)`) |
 | `.apijack/routines/*.yaml` | Routines available via `routine run <name>` |
 | `.apijack/skills/<name>/SKILL.md` | Claude Code skills installed by `skills install` (see Claude Code Skills) |

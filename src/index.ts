@@ -34,6 +34,8 @@ export { resolveRequestHeaders } from './auth/resolve-headers';
 export { deepMergeSessionAuth } from './auth/config-merge';
 export type { RoutineDefinition, RoutineStep } from './routine/types';
 export { formatOutput } from './output';
+export { formatCliError } from './cli-error';
+export type { ErrorHint } from './cli-error';
 export type { CapturedRequest } from './output-request';
 export { updateEnvironmentField, verifyCredentials, getActiveEnvConfig } from './config';
 export { listRoutinesStructured } from './routine/loader';

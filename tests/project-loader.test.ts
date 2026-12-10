@@ -1,5 +1,5 @@
 import { describe, test, expect, afterEach } from 'bun:test';
-import { loadProjectAuth, loadProjectCommands, loadProjectDispatchers, loadProjectPlugins, loadProjectResolvers } from '../src/project-loader';
+import { loadProjectAuth, loadProjectCommands, loadProjectDispatchers, loadProjectErrorHint, loadProjectPlugins, loadProjectResolvers } from '../src/project-loader';
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -369,5 +369,42 @@ describe('loadProjectPlugins()', () => {
         } finally {
             rmSync(root, { recursive: true, force: true });
         }
+    });
+});
+
+describe('loadProjectErrorHint()', () => {
+    // A fresh directory per case: import() caches a module by its path.
+    async function withHintFile(source: string | null, check: (dir: string) => Promise<void>): Promise<void> {
+        const dir = join(tmpdir(), `apijack-loader-error-hint-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+        mkdirSync(dir, { recursive: true });
+
+        if (source !== null) writeFileSync(join(dir, 'error-hint.ts'), source);
+
+        try {
+            await check(dir);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }
+
+    test('returns undefined when no error-hint.ts exists', async () => {
+        await withHintFile(null, async (dir) => {
+            expect(await loadProjectErrorHint(dir)).toBeUndefined();
+        });
+    });
+
+    test('loads the default export as the hint function', async () => {
+        await withHintFile('export default (error) => (error?.status === 503 ? \'try again\' : undefined);\n', async (dir) => {
+            const hint = await loadProjectErrorHint(dir);
+
+            expect(hint?.({ status: 503, body: '' })).toBe('try again');
+            expect(hint?.({ status: 500, body: '' })).toBeUndefined();
+        });
+    });
+
+    test('ignores a default export that is not a function', async () => {
+        await withHintFile('export default \'not a function\';\n', async (dir) => {
+            expect(await loadProjectErrorHint(dir)).toBeUndefined();
+        });
     });
 });

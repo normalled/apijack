@@ -9,7 +9,7 @@ import { BasicAuthStrategy } from '../src/auth/basic';
 import { BearerTokenStrategy } from '../src/auth/bearer';
 import { ApiKeyStrategy } from '../src/auth/api-key';
 import { findProjectConfig, loadProjectConfig, resolveConfigDir } from '../src/project';
-import { loadProjectAuth, loadProjectCommands, loadProjectDispatchers, loadProjectPlugins, loadProjectResolvers } from '../src/project-loader';
+import { loadProjectAuth, loadProjectCommands, loadProjectDispatchers, loadProjectErrorHint, loadProjectPlugins, loadProjectResolvers } from '../src/project-loader';
 import { loadProjectSettings } from '../src/settings';
 import { checkForUpdate } from '../src/updater';
 import { shouldReinstallPlugin } from '../src/post-update';
@@ -204,6 +204,7 @@ const cli = createCli({
     disableCommands: projectSettings.disableCommands,
     skillsDir,
     builtinSkills,
+    errorHint: projectRoot ? await loadProjectErrorHint(join(projectRoot, '.apijack')) : undefined,
 });
 
 // 10. Register project-level extensions
@@ -235,5 +236,6 @@ if (projectRoot) {
     }
 }
 
-// 11. Run
-await cli.run();
+// 11. Run. A failed command prints one readable error instead of the runtime's
+//     uncaught-exception dump (APIJACK_DEBUG=1 keeps the dump).
+await cli.main();
