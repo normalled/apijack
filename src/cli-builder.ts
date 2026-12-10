@@ -16,6 +16,7 @@ import { formatDryRun, formatCurl, type CapturedRequest } from './output-request
 import { buildDispatcher } from './routine/dispatcher';
 import { homedir } from 'os';
 import { resolve, join } from 'path';
+import { isatty } from 'tty';
 import { registerPluginCommand } from './plugin/register';
 import { registerPluginsCommand } from './commands/plugins/register';
 import { PluginRegistry } from './plugin/registry';
@@ -204,7 +205,8 @@ export function createCli(options: CliOptions): Cli {
 
         try {
             await offerSkillsInstall(skillsCtx, {
-                isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+                // isatty(1), not process.stdout.isTTY — see the note at the skills notice in run().
+                isTTY: Boolean(process.stdin.isTTY) && isatty(1),
                 ask: q => prompt(q, ''),
                 install: () => printSkillsResult(skillsInstallAction(skillsCtx, [], {})),
             });
@@ -1223,9 +1225,12 @@ export function createCli(options: CliOptions): Cli {
                 try {
                     // Quiet sources: the notice runs on every command, and a bad project
                     // skill is reported by the `skills` commands, not on each run.
+                    // Ask the file descriptors, not `process.stdout` / `process.stderr`: on Bun,
+                    // reading either stream puts its fd in non-blocking mode, and console.log
+                    // then drops whatever a pipe cannot take in one write (#204).
                     const notice = skillsNotice({ ...skillsCtx, loadSources: () => collectSources().sources }, {
-                        stdoutTTY: Boolean(process.stdout.isTTY),
-                        stderrTTY: Boolean(process.stderr.isTTY),
+                        stdoutTTY: isatty(1),
+                        stderrTTY: isatty(2),
                         argv: process.argv.slice(2),
                         command: effectiveArgv2,
                         subcommand: effectiveArgv3,
