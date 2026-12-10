@@ -117,6 +117,7 @@ export interface CommandDef {
     pathParams: Array<{ name: string; type: string; description?: string }>;
     queryParams: Array<{
         name: string;
+        required: boolean;
         type: string;
         enumValues?: (string | number | boolean | null)[];
         description?: string;
