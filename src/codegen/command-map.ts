@@ -1,6 +1,6 @@
 import type { OpenApiOperation, OpenApiSchema } from './openapi-types';
 import { HTTP_METHODS } from './openapi-types';
-import { normalizeTag, resolveSchemaProps, buildMethodNameMap } from './util';
+import { normalizeTag, resolveSchemaProps, buildMethodNameMap, schemaToTsType } from './util';
 
 /**
  * Generate a command map that maps CLI command paths to their
@@ -21,6 +21,7 @@ export function generateCommandMap(
                 operationId: string;
                 pathParams: string[];
                 queryParams: string[];
+                queryFields: Array<{ name: string; type: string; required: boolean; description?: string }>;
                 hasBody: boolean;
                 bodyFields: Array<{ name: string; type: string; required: boolean; description?: string }>;
                 summary?: string;
@@ -100,6 +101,12 @@ export function generateCommandMap(
                 operationId: op.operationId,
                 pathParams: pathParams.map(p => p.name),
                 queryParams: queryParams.map(p => p.name),
+                queryFields: queryParams.map(p => ({
+                    name: p.name,
+                    type: schemaToTsType(p.schema),
+                    required: !!p.required,
+                    ...(p.description ? { description: p.description } : {}),
+                })),
                 hasBody,
                 bodyFields: bodyProps.map(p => ({
                     name: p.name,
@@ -140,6 +147,10 @@ export function generateCommandMap(
                         : `${groupName} ${resourceName} ${cmdName}`;
 
                 const descPart = cmd.summary ? `, description: ${JSON.stringify(cmd.summary)}` : '';
+                // queryParams stays the plain name list the routine dispatcher reads; queryFields describes them.
+                const queryPart = cmd.queryFields.length > 0
+                    ? `, queryFields: ${JSON.stringify(cmd.queryFields)}`
+                    : '';
                 const bodyPart = cmd.bodyFields.length > 0
                     ? `, bodyFields: ${JSON.stringify(cmd.bodyFields)}`
                     : '';
@@ -147,7 +158,7 @@ export function generateCommandMap(
                 // dispatcher's client[operationId] lookup resolves at runtime.
                 const methodName = methodNames.get(cmd.operationId)!;
                 entries.push(
-                    `  "${cmdPath}": { operationId: "${methodName}", pathParams: [${cmd.pathParams.map(p => `"${p}"`).join(', ')}], queryParams: [${cmd.queryParams.map(p => `"${p}"`).join(', ')}], hasBody: ${cmd.hasBody}${bodyPart}${descPart} },`,
+                    `  "${cmdPath}": { operationId: "${methodName}", pathParams: [${cmd.pathParams.map(p => `"${p}"`).join(', ')}], queryParams: [${cmd.queryParams.map(p => `"${p}"`).join(', ')}]${queryPart}, hasBody: ${cmd.hasBody}${bodyPart}${descPart} },`,
                 );
             }
         }
@@ -160,6 +171,7 @@ export function generateCommandMap(
         '  operationId: string;',
         '  pathParams: string[];',
         '  queryParams: string[];',
+        '  queryFields?: Array<{ name: string; type: string; required: boolean; description?: string }>;',
         '  hasBody: boolean;',
         '  bodyFields?: Array<{ name: string; type: string; required: boolean; description?: string }>;',
         '  description?: string;',

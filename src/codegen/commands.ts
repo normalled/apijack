@@ -123,6 +123,7 @@ export function generateCommands(
                 })),
                 queryParams: queryParams.map(p => ({
                     name: p.name,
+                    required: !!p.required,
                     type: schemaToTsType(p.schema),
                     enumValues: p.schema.enum,
                     description: p.description,
@@ -249,11 +250,12 @@ export function generateCommands(
                     const qpFormat = qp.format ? ` (${qp.format})` : '';
                     const qpDefault = qp.default !== undefined ? ` (default: ${qp.default})` : '';
                     const qpStyle = qp.style ? ` (style: ${qp.style})` : '';
+                    const qpRequired = qp.required ? ' (required)' : '';
                     const qpDesc = qp.description
-                        ? `${qp.description}${qpEnum}${qpFormat}${qpDefault}${qpStyle}`
-                        : `${qp.name}${qpEnum}${qpFormat}${qpDefault}${qpStyle}`;
+                        ? `${qp.description}${qpEnum}${qpFormat}${qpDefault}${qpStyle}${qpRequired}`
+                        : `${qp.name}${qpEnum}${qpFormat}${qpDefault}${qpStyle}${qpRequired}`;
                     lines.push(
-                        `    .option("--${qp.name} <${qp.name}>", ${JSON.stringify(qpDesc)})`,
+                        `    .${qp.required ? 'requiredOption' : 'option'}("--${qp.name} <${qp.name}>", ${JSON.stringify(qpDesc)})`,
                     );
                 }
 

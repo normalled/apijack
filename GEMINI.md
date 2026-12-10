@@ -25,7 +25,9 @@ Run `<cli> generate` against a live API to produce:
 - `src/generated/types.ts` -- TypeScript interfaces from OpenAPI component schemas
 - `src/generated/client.ts` -- API client class with one method per operationId
 - `src/generated/commands.ts` -- Commander subcommands grouped by OpenAPI tags
-- `src/generated/command-map.ts` -- Lookup table mapping command paths to metadata
+- `src/generated/command-map.ts` -- Lookup table mapping command paths to metadata (`queryFields` and `bodyFields` give each parameter's type and whether it is required)
+
+A query parameter the spec marks `required` becomes a Commander `requiredOption`: the command is rejected before any request when it is missing, including under `--dry-run`, `-o curl` and `-o routine-step`.
 
 Generated files are committed to git so the CLI works without a live API.
 

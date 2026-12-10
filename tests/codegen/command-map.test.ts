@@ -67,6 +67,41 @@ describe('generateCommandMap — unit tests', () => {
         expect(output).toContain('queryParams: ["page", "size"]');
     });
 
+    describe('queryFields', () => {
+        const paths: Record<string, Record<string, OpenApiOperation>> = {
+            '/pets': {
+                get: {
+                    operationId: 'listPets',
+                    tags: ['pets'],
+                    parameters: [
+                        { name: 'includeOwners', in: 'query', required: true, schema: { type: 'boolean' } },
+                        { name: 'page', in: 'query', description: 'Page number', schema: { type: 'integer' } },
+                    ],
+                },
+            },
+            '/pets/count': {
+                get: { operationId: 'countPets', tags: ['pets'] },
+            },
+        };
+        const output = generateCommandMap(paths);
+
+        it('gives each query param its type, description and whether it is required', () => {
+            expect(output).toContain(
+                'queryFields: [{"name":"includeOwners","type":"boolean","required":true},'
+                + '{"name":"page","type":"number","required":false,"description":"Page number"}]',
+            );
+        });
+
+        it('keeps queryParams as the plain list of names the routine dispatcher reads', () => {
+            expect(output).toContain('queryParams: ["includeOwners", "page"]');
+        });
+
+        it('is left off a command that takes no query params', () => {
+            const countLine = output.split('\n').find(l => l.includes('"countPets"'))!;
+            expect(countLine).not.toContain('queryFields');
+        });
+    });
+
     it('detects hasBody correctly', () => {
         const paths: Record<string, Record<string, OpenApiOperation>> = {
             '/items': {

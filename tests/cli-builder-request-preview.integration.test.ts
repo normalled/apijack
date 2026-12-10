@@ -39,6 +39,13 @@ const PATHS: Record<string, Record<string, OpenApiOperation>> = {
             parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
         },
     },
+    '/owners': {
+        get: {
+            operationId: 'listOwners',
+            tags: ['owners'],
+            parameters: [{ name: 'active', in: 'query', required: true, schema: { type: 'boolean' } }],
+        },
+    },
 };
 
 const LIST_CURL = 'curl \'http://localhost:9999/pets\'';
@@ -252,6 +259,28 @@ describe('request-preview -o forms (via cli.run) (#184)', () => {
         expect(stdout).not.toContain('localhost:9999');
         expect(requests).toEqual([]);
         expect(exitCode).toBeUndefined();
+    });
+
+    // A query param the spec marks required is a Commander requiredOption (#206),
+    // so a command without it never reaches the client, previews included.
+    test.each([
+        ['owners list', ['owners', 'list']],
+        ['owners list --dry-run', ['owners', 'list', '--dry-run']],
+        ['owners list -o curl', ['owners', 'list', '-o', 'curl']],
+        ['owners list -o routine-step', ['owners', 'list', '-o', 'routine-step']],
+    ])('%s without its required query param is rejected before any request', async (_label, argv) => {
+        const { stdout, stderr, exitCode } = await runCli(argv);
+
+        expect(requests).toEqual([]);
+        expect(exitCode).toBe(1);
+        expect(stdout).toBe('');
+        expect(stderr).toContain("required option '--active <active>' not specified");
+    });
+
+    test('owners list --active true sends the request with the param', async () => {
+        await runCli(['owners', 'list', '--active', 'true']);
+
+        expect(requests).toEqual(['GET http://localhost:9999/owners?active=true']);
     });
 
     test('-o=json leaves program.opts().o as json, like -o json', async () => {
