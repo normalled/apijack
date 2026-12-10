@@ -1,12 +1,38 @@
 import { z } from 'zod';
 import { resolve } from 'path';
-import { defineTool } from '../../../types';
+import { defineTool, type McpContext } from '../../../types';
 import { textResult } from '../../../utils/text-result';
 import { getGeneratedDir } from '../../../utils/get-generated-dir';
+import { runCli } from '../../../utils/run-cli';
+
+/** The heading showCustomHelp (cli-builder.ts) puts above a project's hand-written commands. */
+const CUSTOM_COMMANDS_HEADING = 'Custom Commands:';
+
+/**
+ * Hand-written commands are not in the command map, so read them off the CLI's
+ * own --help. A CLI that cannot be run just lists none.
+ */
+async function customCommandLines(ctx: McpContext): Promise<string[]> {
+    try {
+        const { stdout, exitCode } = await runCli(ctx.cliInvocation, ['--help'], ctx.projectRoot ?? undefined);
+
+        if (exitCode !== 0) return [];
+
+        const section = stdout.split(`\n${CUSTOM_COMMANDS_HEADING}\n`)[1]?.split('\n\n')[0] ?? '';
+
+        return section.split('\n').filter(Boolean).map((line) => {
+            const [name, ...description] = line.trim().split(/\s+/);
+
+            return [name, ...(description.length > 0 ? [`- ${description.join(' ')}`] : []), '[custom]'].join('  ');
+        });
+    } catch {
+        return [];
+    }
+}
 
 export const listCommandsTool = defineTool({
     name: 'list_commands',
-    description: 'List available CLI commands. Optionally filter by a prefix to narrow results.',
+    description: 'List available CLI commands. Optionally filter by a prefix to narrow results. Commands marked [custom] are hand-written: run "<command> --help" through run_commands for their arguments.',
     schema: {
         filter: z.string().optional().describe('Optional prefix to filter commands, e.g. "admin" or "todos"'),
     },
@@ -26,15 +52,17 @@ export const listCommandsTool = defineTool({
             > = mapModule.commandMap;
 
             let entries = Object.entries(commandMap);
+            let customLines = await customCommandLines(ctx);
 
             if (params.filter) {
                 const prefix = params.filter.toLowerCase();
                 entries = entries.filter(([path]) =>
                     path.toLowerCase().startsWith(prefix),
                 );
+                customLines = customLines.filter(line => line.toLowerCase().startsWith(prefix));
             }
 
-            if (entries.length === 0) {
+            if (entries.length === 0 && customLines.length === 0) {
                 return textResult(
                     params.filter
                         ? `No commands found matching "${params.filter}".`
@@ -58,7 +86,7 @@ export const listCommandsTool = defineTool({
                 return parts.join('  ');
             });
 
-            return textResult(lines.join('\n'));
+            return textResult([...lines, ...customLines].join('\n'));
         } catch {
             return textResult(
                 'Command map not available. Run generate first.\n'
