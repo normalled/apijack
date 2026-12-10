@@ -399,7 +399,7 @@ A leading `--config <name>` runs a single invocation against any environment in 
 
 ## MCP Server
 
-Run `<cli> mcp` to start a Model Context Protocol server, exposing all CLI commands as MCP tools for use with AI agents and editors.
+Run `<cli> mcp` to start a Model Context Protocol server, exposing all CLI commands as MCP tools for use with AI agents and editors. `list_commands` also lists the project's hand-written commands, marked `[custom]`; `<command> --help` through `run_commands` shows their arguments.
 
 A CLI can turn it off with `disableCommands` — see "Turning off built-in commands" above.
 

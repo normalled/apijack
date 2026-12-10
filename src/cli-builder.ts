@@ -125,10 +125,12 @@ function showCustomHelp(
     }
 
     if (custom.length > 0) {
+        // The MCP list_commands tool reads this section; keep its heading and its
+        // one-command-per-line shape in step (hence only a description's first line).
         console.log('\nCustom Commands:');
 
         for (const cmd of custom) {
-            console.log(`  ${cmd.name().padEnd(30)} ${cmd.description()}`);
+            console.log(`  ${cmd.name().padEnd(30)} ${cmd.description().split('\n')[0]}`);
         }
     }
 
