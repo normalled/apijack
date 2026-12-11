@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { isatty } from 'tty';
 import { prompt } from './prompt';
 import { defaultSpawnCli, refreshAfterUpdate } from './post-update';
 
@@ -50,6 +51,10 @@ export async function checkForUpdate(
     if (!shouldCheckForUpdate(dataDir)) return;
 
     if (!process.stdin.isTTY) return;
+
+    // The question goes to stdout or, when that is piped, stderr (see prompt.ts).
+    // With both piped, nobody would see it.
+    if (!isatty(1) && !isatty(2)) return;
 
     try {
         const res = await fetch(REGISTRY_URL);

@@ -73,7 +73,7 @@ describe('plugins check', () => {
     let stderrOut: string;
     let exitCode: number | null;
     let origStdoutWrite: typeof process.stdout.write;
-    let origStderrWrite: typeof process.stderr.write;
+    let origConsoleError: typeof console.error;
     let origExit: typeof process.exit;
 
     beforeEach(() => {
@@ -81,18 +81,16 @@ describe('plugins check', () => {
         stderrOut = '';
         exitCode = null;
         origStdoutWrite = process.stdout.write.bind(process.stdout);
-        origStderrWrite = process.stderr.write.bind(process.stderr);
+        origConsoleError = console.error;
         origExit = process.exit.bind(process);
         process.stdout.write = ((chunk: string | Uint8Array) => {
             stdoutOut += String(chunk);
 
             return true;
         }) as never;
-        process.stderr.write = ((chunk: string | Uint8Array) => {
-            stderrOut += String(chunk);
-
-            return true;
-        }) as never;
+        console.error = (...args: unknown[]) => {
+            stderrOut += `${args.join(' ')}\n`;
+        };
         process.exit = ((code?: number) => {
             exitCode = code ?? 0;
             throw new Error('__exit__');
@@ -101,7 +99,7 @@ describe('plugins check', () => {
 
     afterEach(() => {
         process.stdout.write = origStdoutWrite as never;
-        process.stderr.write = origStderrWrite as never;
+        console.error = origConsoleError;
         process.exit = origExit;
     });
 

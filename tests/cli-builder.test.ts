@@ -40,6 +40,8 @@ async function captureOutput(fn: () => Promise<void>): Promise<string> {
     console.error = (...args: unknown[]) => logs.push(args.join(' '));
     process.stdout.write = (chunk: any, ...rest: any[]) => {
         logs.push(typeof chunk === 'string' ? chunk : chunk.toString());
+        // writeOut() waits for this callback.
+        rest.find(a => typeof a === 'function')?.();
 
         return true;
     };
@@ -603,19 +605,14 @@ describe('plugin deprecation', () => {
     async function run(argv: string[]): Promise<{ out: string; err: string }> {
         const cli = createCli(makeOptions());
         process.argv = ['node', 'testcli', ...argv];
-        const origErrWrite = process.stderr.write;
         const errs: string[] = [];
-        process.stderr.write = (chunk: any) => {
-            errs.push(typeof chunk === 'string' ? chunk : chunk.toString());
+        const out = await captureOutput(async () => {
+            // Inside captureOutput, which captures console.error into `out` too.
+            console.error = (...args: unknown[]) => errs.push(`${args.join(' ')}\n`);
+            await cli.run();
+        });
 
-            return true;
-        };
-
-        try {
-            return { out: await captureOutput(() => cli.run()), err: errs.join('') };
-        } finally {
-            process.stderr.write = origErrWrite;
-        }
+        return { out, err: errs.join('') };
     }
 
     test('bare invocation hides plugin', async () => {
@@ -805,17 +802,15 @@ describe('cli.run() plugin validation', () => {
 
     test('warns to stderr when plugin has no __package', async () => {
         let stderrOut = '';
-        const origErrWrite = process.stderr.write.bind(process.stderr);
+        const origConsoleError = console.error;
         const origOutWrite = process.stdout.write.bind(process.stdout);
         const origLog = console.log;
         const origExit = process.exit;
 
         try {
-            process.stderr.write = ((c: string | Uint8Array) => {
-                stderrOut += String(c);
-
-                return true;
-            }) as never;
+            console.error = (...args: unknown[]) => {
+                stderrOut += `${args.join(' ')}\n`;
+            };
             // Suppress stdout/help output and neutralise process.exit so run()'s downstream
             // help path can't terminate the test runner.
             process.stdout.write = (() => true) as never;
@@ -835,7 +830,7 @@ describe('cli.run() plugin validation', () => {
             // Catch any downstream errors unrelated to plugin validation.
             await cli.run().catch(() => {});
         } finally {
-            process.stderr.write = origErrWrite as never;
+            console.error = origConsoleError;
             process.stdout.write = origOutWrite as never;
             console.log = origLog;
             (process as unknown as { exit: typeof origExit }).exit = origExit;
@@ -950,7 +945,7 @@ describe('cli.run() plugin validation', () => {
 
     test('plugins check is reachable even when validation would fail at startup', async () => {
         const origArgv = process.argv;
-        const origStderr = process.stderr.write.bind(process.stderr);
+        const origConsoleError = console.error;
         const origStdout = process.stdout.write.bind(process.stdout);
         const origLog = console.log;
         const origExit = process.exit;
@@ -959,11 +954,9 @@ describe('cli.run() plugin validation', () => {
 
         try {
             process.argv = ['node', 'cli', 'plugins', 'check'];
-            process.stderr.write = ((c: string | Uint8Array) => {
-                stderrOut += String(c);
-
-                return true;
-            }) as never;
+            console.error = (...args: unknown[]) => {
+                stderrOut += `${args.join(' ')}\n`;
+            };
             process.stdout.write = (() => true) as never;
             console.log = () => {};
             process.exit = ((code?: number) => {
@@ -995,7 +988,7 @@ describe('cli.run() plugin validation', () => {
             }
         } finally {
             process.argv = origArgv;
-            process.stderr.write = origStderr as never;
+            console.error = origConsoleError;
             process.stdout.write = origStdout as never;
             console.log = origLog;
             process.exit = origExit;
@@ -1278,8 +1271,10 @@ steps:
             console.error = (...args: unknown[]) => {
                 stderr += args.join(' ') + '\n';
             };
-            process.stdout.write = ((c: string | Uint8Array) => {
+            process.stdout.write = ((c: string | Uint8Array, ...rest: unknown[]) => {
                 stdout += String(c);
+                // writeOut() waits for this callback.
+                (rest.find(a => typeof a === 'function') as (() => void) | undefined)?.();
 
                 return true;
             }) as never;
@@ -1479,8 +1474,10 @@ steps:
             console.error = (...args: unknown[]) => {
                 stderr += args.join(' ') + '\n';
             };
-            process.stdout.write = ((c: string | Uint8Array) => {
+            process.stdout.write = ((c: string | Uint8Array, ...rest: unknown[]) => {
                 stdout += String(c);
+                // writeOut() waits for this callback.
+                (rest.find(a => typeof a === 'function') as (() => void) | undefined)?.();
 
                 return true;
             }) as never;
@@ -1795,8 +1792,10 @@ describe('global --config <name> (via cli.run) (#180)', () => {
             console.error = (...args: unknown[]) => {
                 stderr += args.join(' ') + '\n';
             };
-            process.stdout.write = ((c: string | Uint8Array) => {
+            process.stdout.write = ((c: string | Uint8Array, ...rest: unknown[]) => {
                 stdout += String(c);
+                // writeOut() waits for this callback.
+                (rest.find(a => typeof a === 'function') as (() => void) | undefined)?.();
 
                 return true;
             }) as never;

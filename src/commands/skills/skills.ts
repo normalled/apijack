@@ -206,7 +206,7 @@ export function skillsUninstallAction(ctx: SkillsContext): SkillsActionResult {
 export function printSkillsResult(result: SkillsActionResult): void {
     for (const line of result.lines) console.log(line);
 
-    for (const w of result.warnings) process.stderr.write(`${w}\n`);
+    for (const w of result.warnings) console.error(w);
 }
 
 export function registerSkillsCommand(program: Command, ctx: SkillsContext): void {
@@ -240,7 +240,7 @@ export function registerSkillsCommand(program: Command, ctx: SkillsContext): voi
                 for (const e of entries) console.log(`  ${e.installName.padEnd(40)} ${e.status}`);
             }
 
-            for (const w of warnings) process.stderr.write(`${w}\n`);
+            for (const w of warnings) console.error(w);
         });
 
     skills
