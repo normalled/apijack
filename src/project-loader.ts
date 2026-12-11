@@ -116,15 +116,15 @@ export async function loadProjectResolvers(
             if (typeof resolver !== 'function') continue;
 
             if (typeof name !== 'string' || !name.startsWith('_')) {
-                process.stderr.write(
-                    `Warning: skipping resolver "${file}" — name "${name}" must start with "_" (e.g. "_my_fn")\n`,
+                console.error(
+                    `Warning: skipping resolver "${file}" — name "${name}" must start with "_" (e.g. "_my_fn")`,
                 );
                 continue;
             }
 
             if (BUILTIN_RESOLVER_NAMES.has(name)) {
-                process.stderr.write(
-                    `Warning: skipping resolver "${file}" — name "${name}" collides with a built-in\n`,
+                console.error(
+                    `Warning: skipping resolver "${file}" — name "${name}" collides with a built-in`,
                 );
                 continue;
             }

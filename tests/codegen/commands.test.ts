@@ -250,7 +250,8 @@ describe('generateCommands — unit tests', () => {
         };
         const output = generateCommands(paths);
         expect(output).toContain('client.getItem(id)');
-        expect(output).toContain('onResult(result)');
+        // Awaited, so the action returns only once the output is written (#210).
+        expect(output).toContain('await onResult(result)');
     });
 });
 

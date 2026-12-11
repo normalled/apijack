@@ -11,7 +11,7 @@ import type {
 } from './types';
 import { resolveEnvironment, verifyCredentials, saveEnvironment, getActiveEnvConfig, environmentNames, type ResolvedEnvironment } from './config';
 import { SessionManager } from './session';
-import { formatOutput, type OutputMode } from './output';
+import { formatOutput, writeOut, type OutputMode } from './output';
 import { formatDryRun, formatCurl, type CapturedRequest } from './output-request';
 import { buildDispatcher } from './routine/dispatcher';
 import { homedir } from 'os';
@@ -197,7 +197,7 @@ export function createCli(options: CliOptions): Cli {
             if (!skillSourceWarningsShown) {
                 skillSourceWarningsShown = true;
 
-                for (const w of warnings) process.stderr.write(`${displayName}: skills: ${w}\n`);
+                for (const w of warnings) console.error(`${displayName}: skills: ${w}`);
             }
 
             return sources;
@@ -217,7 +217,7 @@ export function createCli(options: CliOptions): Cli {
                 install: () => printSkillsResult(skillsInstallAction(skillsCtx, [], {})),
             });
         } catch (err) {
-            process.stderr.write(`${displayName}: skills: ${(err as Error).message}\n`);
+            console.error(`${displayName}: skills: ${(err as Error).message}`);
         }
     };
     const effectiveRequiresAuth = (explicit: boolean | undefined): boolean =>
@@ -262,8 +262,8 @@ export function createCli(options: CliOptions): Cli {
 
         for (const plugin of pluginRegistry.getAll()) {
             if (!plugin.__package) {
-                process.stderr.write(
-                    `Warning: plugin "${plugin.name}" did not self-report its package; skipping peer-version check.\n`,
+                console.error(
+                    `Warning: plugin "${plugin.name}" did not self-report its package; skipping peer-version check.`,
                 );
                 continue;
             }
@@ -526,7 +526,7 @@ export function createCli(options: CliOptions): Cli {
             const { map: aliasMap, errors: aliasLoadErrors } = loadAliases(configDir, cliName);
 
             for (const err of aliasLoadErrors) {
-                process.stderr.write(`${displayName}: aliases: ${err}\n`);
+                console.error(`${displayName}: aliases: ${err}`);
             }
 
             // A leading `--config <name>` picks the environment for this one
@@ -572,8 +572,8 @@ export function createCli(options: CliOptions): Cli {
 
                 for (const plugin of pluginRegistry.getAll()) {
                     if (!plugin.__package) {
-                        process.stderr.write(
-                            `Warning: plugin "${plugin.name}" did not self-report its package; skipping peer-version check.\n`,
+                        console.error(
+                            `Warning: plugin "${plugin.name}" did not self-report its package; skipping peer-version check.`,
                         );
                         continue;
                     }
@@ -878,6 +878,9 @@ export function createCli(options: CliOptions): Cli {
 
             // 9. Create ApiClient and register generated commands
             let generatedCommandsRegistered = false;
+            // Generated actions call onResult without awaiting it; run() waits for
+            // these so a caller that exits after run() doesn't cut the output off.
+            const pendingOutput: Promise<void>[] = [];
 
             if (commandsModule && ApiClientClass) {
                 const registerFn = commandsModule.registerGeneratedCommands as (
@@ -954,7 +957,7 @@ export function createCli(options: CliOptions): Cli {
                 }
 
                 // Build onResult handler
-                const onResult = (result: unknown) => {
+                const onResult = (result: unknown): Promise<void> | undefined => {
                     if (result === undefined) return;
 
                     // Handle request preview modes
@@ -979,7 +982,14 @@ export function createCli(options: CliOptions): Cli {
                             : 'json';
                     const output = formatOutput(result, mode);
 
-                    if (output) console.log(output);
+                    // Not console.log: rendering a table reads `process.stdout` (cli-table3's
+                    // colour check), which leaves console.log cutting off a large table (#210).
+                    if (!output) return;
+
+                    const written = writeOut(`${output}\n`);
+                    pendingOutput.push(written);
+
+                    return written;
                 };
 
                 registerFn(program, client, onResult);
@@ -1024,6 +1034,14 @@ export function createCli(options: CliOptions): Cli {
             }
 
             if (offerSkillsAfterRegistration) await offerSkills();
+
+            // Code generated before #210 doesn't await onResult, so a command's output can
+            // still be on its way out when its action returns. Commander runs postAction
+            // hooks newest first, so this one, added after the project's commands, runs
+            // before any postAction hook of theirs: what they print comes after the output.
+            program.hook('postAction', async () => {
+                await Promise.all(pendingOutput);
+            });
 
             // 11. Build dispatcher
             let commandMap:
@@ -1215,11 +1233,11 @@ export function createCli(options: CliOptions): Cli {
                 );
 
                 for (const w of warnings) {
-                    process.stderr.write(`${displayName}: aliases: ${w}\n`);
+                    console.error(`${displayName}: aliases: ${w}`);
                 }
 
                 for (const e of errors) {
-                    process.stderr.write(`${displayName}: aliases: ${e}\n`);
+                    console.error(`${displayName}: aliases: ${e}`);
                 }
 
                 // Leading program options stay in front of the expansion.
@@ -1233,7 +1251,9 @@ export function createCli(options: CliOptions): Cli {
                     // skill is reported by the `skills` commands, not on each run.
                     // Ask the file descriptors, not `process.stdout` / `process.stderr`: on Bun,
                     // reading either stream puts its fd in non-blocking mode, and console.log
-                    // then drops whatever a pipe cannot take in one write (#204).
+                    // then drops whatever a pipe cannot take in one write (#204). For the same
+                    // reason the notice goes out through console.error, which leaves fd 2 alone,
+                    // rather than process.stderr.write (#210).
                     const notice = skillsNotice({ ...skillsCtx, loadSources: () => collectSources().sources }, {
                         stdoutTTY: isatty(1),
                         stderrTTY: isatty(2),
@@ -1242,13 +1262,14 @@ export function createCli(options: CliOptions): Cli {
                         subcommand: effectiveArgv3,
                     });
 
-                    if (notice) process.stderr.write(`${notice}\n`);
+                    if (notice) console.error(notice);
                 } catch {
                     // A notice must never break the command.
                 }
             }
 
             await program.parseAsync();
+            await Promise.all(pendingOutput);
         },
 
         async main(): Promise<void> {
@@ -1264,6 +1285,8 @@ export function createCli(options: CliOptions): Cli {
                 // write drops whatever a full pipe had not taken yet. Ending stdout first
                 // flushes what the command printed before it failed.
                 await new Promise<never>(() => {
+                    // The command is over, and the callback is what lets us exit safely.
+                    // eslint-disable-next-line no-restricted-syntax
                     process.stdout.end(() => process.stderr.write(report, () => process.exit(1)));
                 });
             }
