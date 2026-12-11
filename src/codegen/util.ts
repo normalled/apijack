@@ -225,16 +225,22 @@ export type EnumValue = string | number | boolean | null;
  * first name kept, as the type's name), and the wrappers specs put around an
  * optional field taken off: `type: [X, 'null']`, `anyOf`/`oneOf` with one
  * non-null member (FastAPI's optional fields), and a one-member `allOf`.
+ *
+ * `seen` holds the schemas already met on this path, and is shared with the
+ * `items` recursion in fieldType / fieldEnum: meeting one again is a cycle
+ * (`Tree: { type: array, items: { $ref: Tree } }`), which ends the walk.
  */
 function unwrapField(
     schema: OpenApiSchema,
     schemas: Record<string, OpenApiSchema>,
-): { schema: OpenApiSchema; refName?: string } {
+    seen: Set<OpenApiSchema>,
+): { schema: OpenApiSchema; refName?: string; cycle: boolean } {
     let current = schema;
     let refName: string | undefined;
-    const seen = new Set<OpenApiSchema>();
 
-    while (!seen.has(current)) {
+    for (;;) {
+        if (seen.has(current)) return { schema: current, refName, cycle: true };
+
         seen.add(current);
 
         if (current.$ref) {
@@ -252,12 +258,11 @@ function unwrapField(
         if (Array.isArray(types)) {
             const nonNull = types.filter(t => t !== 'null');
 
-            if (nonNull.length === 1) {
-                current = { ...current, type: nonNull[0] };
-                continue;
-            }
+            if (nonNull.length !== 1) break;
 
-            break;
+            // A copy, so mark the original as seen too (done above).
+            current = { ...current, type: nonNull[0] };
+            continue;
         }
 
         const variants = current.anyOf ?? current.oneOf;
@@ -265,12 +270,10 @@ function unwrapField(
         if (variants) {
             const nonNull = variants.filter(v => (v as OpenApiSchema).type !== 'null');
 
-            if (nonNull.length === 1) {
-                current = nonNull[0] as OpenApiSchema;
-                continue;
-            }
+            if (nonNull.length !== 1) break;
 
-            break;
+            current = nonNull[0] as OpenApiSchema;
+            continue;
         }
 
         if (current.allOf?.length === 1) {
@@ -281,19 +284,27 @@ function unwrapField(
         break;
     }
 
-    return { schema: current, refName };
+    return { schema: current, refName, cycle: false };
 }
 
 /**
  * A parameter's type for the command map, which agents read to fill in a command:
  * like `schemaToTsType`, but an array is `<item type>[]` (`string[]`, `Pet[]`,
- * `string[][]`) rather than `unknown`, and a nullable or wrapped field is typed by
- * what it wraps. A named type keeps its name.
+ * `string[][]`) rather than `unknown`, even when it is a named array schema, and a
+ * nullable or wrapped field is typed by what it wraps. Other named types keep
+ * their name, as does a named array with no item schema (a tuple) or one that
+ * contains itself.
  */
-export function fieldType(schema: OpenApiSchema | undefined, schemas: Record<string, OpenApiSchema>): string {
+export function fieldType(
+    schema: OpenApiSchema | undefined,
+    schemas: Record<string, OpenApiSchema>,
+    seen: Set<OpenApiSchema> = new Set(),
+): string {
     if (!schema) return 'unknown';
 
-    const { schema: field, refName } = unwrapField(schema, schemas);
+    const { schema: field, refName, cycle } = unwrapField(schema, schemas, seen);
+
+    if (cycle) return refName ?? 'unknown';
 
     if (field.type === 'array') {
         const items = field.items && typeof field.items !== 'boolean' ? field.items : undefined;
@@ -301,7 +312,7 @@ export function fieldType(schema: OpenApiSchema | undefined, schemas: Record<str
         // No item schema (a tuple's `items: false`, say): the name says more than `unknown[]`.
         if (!items) return refName ?? 'unknown[]';
 
-        return `${fieldType(items, schemas)}[]`;
+        return `${fieldType(items, schemas, seen)}[]`;
     }
 
     return refName ?? schemaToTsType(field);
@@ -311,15 +322,18 @@ export function fieldType(schema: OpenApiSchema | undefined, schemas: Record<str
 export function fieldEnum(
     schema: OpenApiSchema | undefined,
     schemas: Record<string, OpenApiSchema>,
+    seen: Set<OpenApiSchema> = new Set(),
 ): EnumValue[] | undefined {
     if (!schema) return undefined;
 
-    const { schema: field } = unwrapField(schema, schemas);
+    const { schema: field, cycle } = unwrapField(schema, schemas, seen);
+
+    if (cycle) return undefined;
 
     if (field.enum) return field.enum as EnumValue[];
 
     if (field.type === 'array' && field.items && typeof field.items !== 'boolean') {
-        return fieldEnum(field.items, schemas);
+        return fieldEnum(field.items, schemas, seen);
     }
 
     return undefined;

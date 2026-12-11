@@ -556,4 +556,26 @@ describe('fieldType and fieldEnum: the command map\'s view of a parameter (#213)
 
         expect(fieldType({ $ref: '#/components/schemas/A' }, cyclic)).toBe('A');
     });
+
+    it('does not loop on an array that contains itself, directly or through a nullable wrapper', () => {
+        const trees: Record<string, OpenApiSchema> = {
+            Tree: { type: 'array', items: { $ref: '#/components/schemas/Tree' } },
+            Forest: { type: 'array', items: { anyOf: [{ $ref: '#/components/schemas/Forest' }, { type: 'null' }] } },
+        };
+
+        expect(fieldType({ $ref: '#/components/schemas/Tree' }, trees)).toBe('Tree[]');
+        expect(fieldEnum({ $ref: '#/components/schemas/Tree' }, trees)).toBeUndefined();
+        expect(fieldType({ $ref: '#/components/schemas/Forest' }, trees)).toBe('Forest[]');
+        expect(fieldEnum({ $ref: '#/components/schemas/Forest' }, trees)).toBeUndefined();
+    });
+
+    it('types a named array by its items, and a named object by its name', () => {
+        const named: Record<string, OpenApiSchema> = {
+            Names: { type: 'array', items: { type: 'string' } },
+            Owner: { type: 'object', properties: { id: { type: 'integer' } } },
+        };
+
+        expect(fieldType({ $ref: '#/components/schemas/Names' }, named)).toBe('string[]');
+        expect(fieldType({ $ref: '#/components/schemas/Owner' }, named)).toBe('Owner');
+    });
 });

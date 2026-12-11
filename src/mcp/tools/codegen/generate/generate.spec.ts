@@ -60,7 +60,7 @@ describe('generate tool', () => {
         const bun = Bun as unknown as { spawn: unknown };
         bun.spawn = (_cmd: string[], _opts: unknown) => ({
             stdout: stream('Generated files written to /x\n'),
-            stderr: stream('Warning: items list: required query parameter "quiet" uses --quiet, which the program takes for itself, so the command can\'t be run.\n'),
+            stderr: stream('Warning: items list: required query parameter "quiet" has the same flag as the program option --quiet, which takes --quiet <value> for itself: give it as --quiet=<value>, or set it from a routine.\n'),
             exited: Promise.resolve(0),
         });
 

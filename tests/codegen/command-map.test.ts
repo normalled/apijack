@@ -384,3 +384,14 @@ describe('findFlagCollisions (#213)', () => {
         expect(findFlagCollisions(paths, {}, [switchFlag('dry-run'), switchFlag('version')])).toEqual([]);
     });
 });
+
+describe('generateCommandMap — a self-referencing array schema (#220 review)', () => {
+    it('finishes, and types the parameter', async () => {
+        const output = generateCommandMap(
+            { '/things': { get: { operationId: 'listThings', tags: ['things'], parameters: [{ name: 'p', in: 'query', schema: { $ref: '#/components/schemas/Tree' } }] } } },
+            { Tree: { type: 'array', items: { $ref: '#/components/schemas/Tree' } } },
+        );
+
+        expect(output).toContain('queryFields: [{"name":"p","type":"Tree[]","required":false}]');
+    });
+});
