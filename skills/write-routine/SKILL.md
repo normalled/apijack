@@ -319,7 +319,7 @@ The `.apijack/` directory at a project root is auto-loaded when the CLI runs ins
 | Directory | File exports | Used as |
 |-----------|--------------|---------|
 | `.apijack/resolvers/*.ts` | `default`: `(argsStr?, helpers?) => unknown`, optional `name` | Custom `$_*(...)` routine functions |
-| `.apijack/commands/*.ts` | `default`: `(program, ctx) => void`, optional `name` | Extra CLI subcommands |
+| `.apijack/commands/*.ts` | `default`: `(program, ctx) => void` (may be async; it's awaited), optional `name` | Extra CLI subcommands |
 | `.apijack/dispatchers/*.ts` | `default`: `(args, posArgs, ctx) => Promise<unknown>`, optional `name` | Handle non-API commands invoked from routines |
 | `.apijack/auth.ts` | `default`: `AuthStrategy`, optional `onChallenge` | Project-level auth strategy |
 | `.apijack/error-hint.ts` | `default`: `(error) => string \| undefined` | Advice added to a failed command's error report (the error is `unknown`: narrow it, e.g. `"status" in error`) |

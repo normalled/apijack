@@ -292,7 +292,7 @@ The `.apijack/` directory at a project root is auto-loaded when the CLI runs ins
 
 | Path | Purpose |
 |------|---------|
-| `.apijack/commands/<name>.ts` | Extra CLI subcommands (`default: (program, ctx) => void`) |
+| `.apijack/commands/<name>.ts` | Extra CLI subcommands (`default: (program, ctx) => void`; may be async, and is awaited, so a promise that never settles holds up the CLI) |
 | `.apijack/dispatchers/<name>.ts` | Handle non-API commands invoked from routines (`default: (args, posArgs, ctx) => Promise<unknown>`) |
 | `.apijack/resolvers/<name>.ts` | Custom `$_*(...)` routine functions |
 | `.apijack/auth.ts` | Project-level `AuthStrategy` and optional `onChallenge` |
@@ -429,7 +429,7 @@ A leading `--config <name>` runs a single invocation against any environment in 
 
 ## MCP Server
 
-Run `<cli> mcp` to start a Model Context Protocol server, exposing all CLI commands as MCP tools for use with AI agents and editors. `list_commands` also lists the project's hand-written commands, marked `[custom]`; `<command> --help` through `run_commands` shows their arguments.
+Run `<cli> mcp` to start a Model Context Protocol server, exposing all CLI commands as MCP tools for use with AI agents and editors. `list_commands` also lists the project's hand-written commands, subcommands included, marked `[custom]`, even before `generate` has run; `<command> --help` through `run_commands` shows their arguments. It gets them from the CLI's hidden `--custom-commands-json` flag, and gives up after 10 seconds if the CLI doesn't answer.
 
 A CLI can turn it off with `disableCommands` — see "Turning off built-in commands" above.
 
