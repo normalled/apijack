@@ -534,12 +534,58 @@ describe('--custom-commands-json', () => {
         })).toEqual([{ path: 'kept', description: '' }]);
     });
 
-    test('hidden commands stay hidden', async () => {
+    test('hidden commands stay hidden, and so do their subcommands', async () => {
         expect(await listing((cli) => {
             cli.command('tools', (program) => {
-                program.command('secret', { hidden: true });
+                program.command('secret', { hidden: true }).command('inside');
                 program.command('visible').command('internal', { hidden: true });
             });
         })).toEqual([{ path: 'visible', description: '' }]);
+    });
+
+    test('an async registrar\'s commands are listed', async () => {
+        expect(await listing((cli) => {
+            cli.command('later', async (program) => {
+                await Promise.resolve();
+                program.command('later');
+            });
+        })).toEqual([{ path: 'later', description: '' }]);
+    });
+
+    test('a registrar that throws does not hide the other files\' commands', async () => {
+        expect(await listing((cli) => {
+            cli.command('broken', (program) => {
+                program.commands.find(c => c.name() === 'admin')!.command('audit');
+            });
+            cli.command('fine', (program) => {
+                program.command('fine');
+            });
+        })).toEqual([{ path: 'fine', description: '' }]);
+    });
+
+    test('works behind a leading --config, the way the MCP server calls it', async () => {
+        const dir = join(tmpdir(), `apijack-listing-config-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        mkdirSync(dir, { recursive: true });
+        const configPath = join(dir, 'config.json');
+        writeFileSync(configPath, JSON.stringify({
+            active: 'default',
+            environments: {
+                default: { url: 'http://localhost:1', user: 'u', password: 'p' },
+                staging: { url: 'http://localhost:2', user: 'u', password: 'p' },
+            },
+        }));
+
+        try {
+            const cli = createCli(makeOptions({ configPath }));
+            cli.command('hello', (program) => {
+                program.command('hello');
+            });
+            process.argv = ['node', 'testcli', '--config', 'staging', '--custom-commands-json'];
+            await captureOutput(() => cli.run());
+
+            expect(JSON.parse(written)).toEqual([{ path: 'hello', description: '' }]);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

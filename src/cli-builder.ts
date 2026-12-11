@@ -104,6 +104,11 @@ function firstDescriptionLine(description: string): string {
     return description.split('\n').map(line => line.trim()).find(Boolean) ?? '';
 }
 
+/** The commands help would show under `root`, at any depth: a hidden command's subcommands are hidden too. */
+function visibleCommandTree(root: Command): Command[] {
+    return root.createHelp().visibleCommands(root).flatMap(cmd => [cmd, ...visibleCommandTree(cmd)]);
+}
+
 /** A command's path from the program down, e.g. `reports weekly`. */
 function commandPath(cmd: Command): string {
     const names: string[] = [];
@@ -742,10 +747,12 @@ export function createCli(options: CliOptions): Cli {
                 ...(cmd === 'skills' && await skillsNameTaken() ? [] : ['skills']),
             ]);
             const isVersion = leadingOptions.some(o => o.flag === '--version' || o.flag === '-V');
+            // A leading --config is already out of argv, so this holds behind one too.
+            const isCustomCommandsListing = process.argv.length === 3 && process.argv[2] === CUSTOM_COMMANDS_JSON_FLAG;
             const isHelpOrVersion = isVersion
                 || process.argv.includes('--help') || process.argv.includes('-h')
                 // Like help: only lists commands, so no setup prompt and no session.
-                || (process.argv.length === 3 && process.argv[2] === CUSTOM_COMMANDS_JSON_FLAG);
+                || isCustomCommandsListing;
 
             if (
                 !resolved
@@ -1035,7 +1042,14 @@ export function createCli(options: CliOptions): Cli {
                 const before = new Set(allCommands(program));
                 // When auth is not configured, ctx is null. Consumers should only touch ctx
                 // inside action callbacks (which won't run until run() is further along).
-                registrar(program, ctx ?? (null as unknown as CliContext));
+                // Awaited, so an async registrar's commands are in the tree for the diff below.
+                try {
+                    await registrar(program, ctx ?? (null as unknown as CliContext));
+                } catch (err) {
+                    // Listing only: one broken file (say, one that hooks onto a generated
+                    // group before `generate` has run) mustn't hide every other command.
+                    if (!isCustomCommandsListing) throw err;
+                }
 
                 for (const cmd of allCommands(program)) {
                     if (before.has(cmd)) continue;
@@ -1230,14 +1244,14 @@ export function createCli(options: CliOptions): Cli {
                 });
             }
 
-            if (process.argv.length === 3 && process.argv[2] === CUSTOM_COMMANDS_JSON_FLAG) {
+            if (isCustomCommandsListing) {
                 // From the tree as it ends up, in its order: a command one registrar added
-                // and a later one removed is gone. Hidden commands stay hidden here too.
-                const isHidden = (cmd: Command) => (cmd as unknown as { _hidden?: boolean })._hidden === true;
-                const listing = allCommands(program)
-                    .filter(cmd => customCommands.has(cmd) && !isHidden(cmd))
+                // and a later one removed is gone. What help hides stays hidden here too.
+                const listing = visibleCommandTree(program)
+                    .filter(cmd => customCommands.has(cmd))
                     .map(cmd => ({ path: commandPath(cmd), description: firstDescriptionLine(cmd.description()) }));
-                await writeOut(`${JSON.stringify(listing)}\n`);
+                // On a line of its own, after anything a project file printed while loading.
+                await writeOut(`\n${JSON.stringify(listing)}\n`);
                 process.exit(0);
             }
 

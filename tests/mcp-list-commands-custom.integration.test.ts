@@ -60,10 +60,11 @@ beforeAll(() => {
 };
 `,
     );
-    // A project file that prints while it loads: the listing must survive it.
+    // A project file that prints while it loads, without even a newline: the
+    // listing must survive it.
     writeFileSync(
         join(projectRoot, '.apijack', 'commands', 'noisy.ts'),
-        `console.log('loading noisy.ts');
+        `process.stdout.write('loading noisy.ts');
 export default (program) => {
     program.command('noisy').description('Prints at import').action(() => {});
 };
@@ -176,11 +177,12 @@ describe('MCP list_commands in a project with custom commands', () => {
         expect(await list('nonexistent')).toBe('No commands found matching "nonexistent".');
     });
 
-    test('generated commands are still listed when the CLI cannot be run', async () => {
+    test('generated commands are still listed when the CLI cannot be run, with a note saying so', async () => {
         const text = await list('admin', ['/nonexistent/apijack-cli']);
 
         expect(text).toContain('admin list');
         expect(text).not.toContain('[custom]');
+        expect(text).toContain('(Project commands could not be listed: the CLI could not be started');
     });
 });
 
@@ -247,9 +249,10 @@ describe('MCP list_commands without generated code, or with a CLI that hangs', (
             // It waited for the timeout (the CLI didn't just fail fast), and no longer.
             expect(elapsed).toBeGreaterThanOrEqual(1500);
             expect(elapsed).toBeLessThan(5000);
-            // Nothing generated and no custom commands could be read.
+            // Nothing generated and no custom commands could be read, and it says why.
             expect(isError).toBe(true);
             expect(text).toContain('Command map not available');
+            expect(text).toContain('(Project commands could not be listed: the CLI did not answer within 2s.)');
         } finally {
             listCommandsConfig.customCommandsTimeoutMs = saved;
         }

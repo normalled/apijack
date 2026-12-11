@@ -22,30 +22,42 @@ interface CustomCommand {
 
 /**
  * Hand-written commands are not in the command map, so ask the CLI for them. A CLI
- * that can't be run, fails, hangs or answers with something else just lists none.
+ * that can't be run, fails, hangs or answers with something else lists none, and
+ * `problem` says which, so "no custom commands" and "couldn't tell" differ.
  */
-async function customCommands(ctx: McpContext, timeoutMs: number): Promise<CustomCommand[]> {
+async function customCommands(
+    ctx: McpContext,
+    timeoutMs: number,
+): Promise<{ commands: CustomCommand[]; problem?: string }> {
+    let result: Awaited<ReturnType<typeof runCli>>;
+
     try {
-        const { stdout, exitCode } = await runCli(
-            ctx.cliInvocation,
-            [CUSTOM_COMMANDS_JSON_FLAG],
-            ctx.projectRoot ?? undefined,
-            { timeoutMs },
-        );
+        result = await runCli(ctx.cliInvocation, [CUSTOM_COMMANDS_JSON_FLAG], ctx.projectRoot ?? undefined, { timeoutMs });
+    } catch (err) {
+        return { commands: [], problem: `the CLI could not be started (${err instanceof Error ? err.message : String(err)})` };
+    }
 
-        if (exitCode !== 0) return [];
+    if (result.timedOut) return { commands: [], problem: `the CLI did not answer within ${Math.round(timeoutMs / 1000)}s` };
 
+    if (result.exitCode !== 0) {
+        const reason = result.stderr.trim().split('\n').pop();
+
+        return { commands: [], problem: `the CLI exited with ${result.exitCode}${reason ? `: ${reason}` : ''}` };
+    }
+
+    try {
         // The listing is the last line: anything a project file prints while it
         // loads (a console.log at import) comes before it.
-        const lastLine = stdout.trimEnd().split('\n').pop() ?? '';
-        const parsed: unknown = JSON.parse(lastLine);
+        const parsed: unknown = JSON.parse(result.stdout.trimEnd().split('\n').pop() ?? '');
 
-        if (!Array.isArray(parsed)) return [];
+        if (!Array.isArray(parsed)) throw new Error('not a list');
 
-        return parsed.filter((entry): entry is CustomCommand =>
-            typeof entry?.path === 'string' && entry.path !== '' && typeof entry.description === 'string');
+        return {
+            commands: parsed.filter((entry): entry is CustomCommand =>
+                typeof entry?.path === 'string' && entry.path !== '' && typeof entry.description === 'string'),
+        };
     } catch {
-        return [];
+        return { commands: [], problem: 'its answer was not a command listing' };
     }
 }
 
@@ -79,16 +91,16 @@ export const listCommandsTool = defineTool({
         filter: z.string().optional().describe('Optional prefix to filter commands, e.g. "admin" or "todos"'),
     },
     handler: async (params, ctx) => {
-        const [commandMap, custom] = await Promise.all([
+        const [commandMap, { commands: custom, problem }] = await Promise.all([
             loadCommandMap(ctx),
             customCommands(ctx, listCommandsConfig.customCommandsTimeoutMs),
         ]);
+        const problemNote = problem ? [`(Project commands could not be listed: ${problem}.)`] : [];
 
         // A project with only hand-written commands still has something to list.
         if (!commandMap && custom.length === 0) {
             return textResult(
-                'Command map not available. Run generate first.\n'
-                + `Looked in: ${getGeneratedDir(ctx)}/command-map.ts`,
+                ['Command map not available. Run generate first.', `Looked in: ${getGeneratedDir(ctx)}/command-map.ts`, ...problemNote].join('\n'),
                 true,
             );
         }
@@ -98,7 +110,7 @@ export const listCommandsTool = defineTool({
         const entries = Object.entries(commandMap ?? {}).filter(([path]) => matches(path));
         const customMatches = custom.filter(cmd => matches(cmd.path));
 
-        const note = commandMap ? [] : ['(No generated API commands: run generate to add them.)'];
+        const note = [...(commandMap ? [] : ['(No generated API commands: run generate to add them.)']), ...problemNote];
 
         if (entries.length === 0 && customMatches.length === 0) {
             return textResult(
