@@ -5,7 +5,7 @@ apijack is a framework for generating full-featured CLIs from OpenAPI specs. It 
 ## Quick Start
 
 ```ts
-import { createCli } from "@apijack/core";
+import { createCli, BasicAuthStrategy } from "@apijack/core";
 
 const cli = createCli({
   name: "mycli",
@@ -15,7 +15,7 @@ const cli = createCli({
   auth: new BasicAuthStrategy(),
 });
 
-await cli.run();
+await cli.main();
 ```
 
 ## Failed commands
@@ -24,10 +24,26 @@ A command that fails by throwing exits 1 and reports the error on stderr, after 
 
 - A failed API response is a single JSON object, `{ "status": 500, "body": { ... } }`, with the response body parsed when it is JSON.
 - Anything else is `error: <message>`, with no stack trace (a failed connection also names the URL).
-- A CLI can add advice for an error it recognizes, through `.apijack/error-hint.ts` (default export) or `createCli({ errorHint })`. The function gets the error as thrown and returns a string, which becomes the JSON object's `hint` field or a `hint: ...` line after the message. A hint function that throws is ignored.
-- Setting `APIJACK_DEBUG` (to anything) skips all of this and lets the runtime print the uncaught error with its stack trace.
+- A CLI can add advice for an error it recognizes, through `.apijack/error-hint.ts` (default export) or `createCli({ errorHint })`. The function gets the error as thrown and returns a string, which becomes the JSON object's `hint` field or a `hint: ...` line after the message. A hint function that throws is ignored. An `error-hint.ts` that loads without a function as its default export (say, only `export const errorHint = ...`) gets a warning.
+- Setting `APIJACK_DEBUG=1` skips all of this and lets the runtime print the uncaught error with its stack trace. An empty value, `0` and `false` leave it off.
 
-`cli.run()` still rejects on failure. `cli.main()` is `run()` plus this reporting, and is what `bin/apijack.ts` calls; a CLI with its own entry point calls `await cli.main()` to get the same output, or uses the exported `formatCliError(error, errorHint?)` itself.
+The error arrives as `unknown`, so narrow it before reading fields. A failed API response is `{ status, body }` (the `ApiError` type):
+
+```ts
+// .apijack/error-hint.ts
+import type { ErrorHint } from "@apijack/core";
+
+const errorHint: ErrorHint = (error) =>
+  typeof error === "object" && error !== null && "status" in error && error.status === 503
+    ? "The API is down for maintenance; try again in a few minutes."
+    : undefined;
+
+export default errorHint;
+```
+
+`import type` is erased at runtime, so this works on the global `apijack` binary without `@apijack/core` installed in the project. Code that has the package as a dependency, such as a CLI with its own entry point passing `createCli({ errorHint })`, can narrow with `isApiError(error)` instead. A thrown fetch `Response` is reported as JSON too, with `status`, `statusText` and `url` in place of the unreadable body.
+
+`cli.main()` is `run()` plus this reporting, and is what `bin/apijack.ts` calls, so a CLI's own entry point ends with `await cli.main()`. `cli.run()` rejects on failure instead of reporting it, which suits code that handles the error itself, such as a test or a wrapper with its own output; the exported `formatCliError(error, errorHint?)` gives it the same text.
 
 ## Code Generation
 

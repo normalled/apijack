@@ -85,7 +85,8 @@ const cli = createCli({
   auth: new BasicAuthStrategy(),
 });
 
-await cli.run();
+// main() runs the command and, if it fails, prints a readable error and exits 1.
+await cli.main();
 ```
 
 See [Building a CLI](https://github.com/normalled/apijack/wiki/Building-a-CLI) for the full configuration reference.

@@ -28,6 +28,9 @@ async function runBin(
         stderr: 'pipe',
         env: {
             ...process.env,
+            // Off unless a test turns it on: a caller's own APIJACK_DEBUG would swap the
+            // readable reports these tests check for the runtime's stack dump.
+            APIJACK_DEBUG: '',
             HOME: fakeHome,
             APIJACK_SKIP_UPDATE: '1',
             // The routine path's _buildRoutineRuntime calls resolveAuth() which

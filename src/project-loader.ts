@@ -159,6 +159,18 @@ export async function loadProjectPlugins(
     }
 }
 
+/**
+ * Advice for an error-hint.ts that failed to load because of `@apijack/core`. A value
+ * import (`isApiError`) needs the package in the project, which a project on the
+ * global apijack binary usually doesn't have: with a node_modules, the import isn't
+ * found; without one, Bun fetches whatever version npm has, which may lack the export.
+ */
+export function errorHintLoadAdvice(err: unknown): string {
+    return /@apijack[\\/]core/.test(String(err))
+        ? ' It imports from @apijack/core, which this project doesn\'t have installed (or has a different version of): run `bun add -d @apijack/core`, or import only types from it (`import type`).'
+        : '';
+}
+
 /** `.apijack/error-hint.ts` — default export gives the CLI's own advice for an error it recognizes. */
 export async function loadProjectErrorHint(apijackDir: string): Promise<ErrorHint | undefined> {
     const hintPath = join(apijackDir, 'error-hint.ts');
@@ -166,11 +178,24 @@ export async function loadProjectErrorHint(apijackDir: string): Promise<ErrorHin
     if (!existsSync(hintPath)) return undefined;
 
     try {
-        const hint = (await import(hintPath)).default;
+        const mod = await import(hintPath) as Record<string, unknown>;
 
-        return typeof hint === 'function' ? hint : undefined;
+        if (typeof mod.default === 'function') return mod.default as ErrorHint;
+
+        // Loaded, but nothing to call: say so, or the hints are just silently missing.
+        // Name the likeliest misplaced hint: a function export named like one, or,
+        // when there's no default export at all, the only kind of thing it could be.
+        const functions = Object.keys(mod).filter(key => key !== 'default' && typeof mod[key] === 'function');
+        const named = functions.find(key => /hint/i.test(key)) ?? (mod.default === undefined ? functions[0] : undefined);
+        console.error(
+            named
+                ? `Warning: ${hintPath} exports "${named}" by name; error hints need it as the default export (export default ${named}).`
+                : `Warning: ${hintPath} has no function as its default export; error hints are off.`,
+        );
+
+        return undefined;
     } catch (err) {
-        console.error(`Warning: failed to load error hint from ${hintPath}: ${err}`);
+        console.error(`Warning: failed to load error hint from ${hintPath}: ${err}${errorHintLoadAdvice(err)}`);
 
         return undefined;
     }

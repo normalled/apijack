@@ -322,6 +322,7 @@ The `.apijack/` directory at a project root is auto-loaded when the CLI runs ins
 | `.apijack/commands/*.ts` | `default`: `(program, ctx) => void`, optional `name` | Extra CLI subcommands |
 | `.apijack/dispatchers/*.ts` | `default`: `(args, posArgs, ctx) => Promise<unknown>`, optional `name` | Handle non-API commands invoked from routines |
 | `.apijack/auth.ts` | `default`: `AuthStrategy`, optional `onChallenge` | Project-level auth strategy |
+| `.apijack/error-hint.ts` | `default`: `(error) => string \| undefined` | Advice added to a failed command's error report (the error is `unknown`: narrow it, e.g. `"status" in error`) |
 | `.apijack/routines/*.yaml` | Routine YAML | Available via `routine run <name>` |
 | `.apijack/settings.json` | `{ customCommands: { defaults: { requiresAuth } } }` | Framework defaults for extensions |
 

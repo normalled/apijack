@@ -49,7 +49,7 @@ import { resolveRequestHeaders } from './auth/resolve-headers';
 import { resolveRefreshWiring } from './auth/refresh-wiring';
 import type { SessionAuthConfig } from './auth/types';
 import { loadPreRequestHook } from './pre-request';
-import { formatCliError } from './cli-error';
+import { debugErrorsEnabled, formatCliError } from './cli-error';
 import type { RoutineResult } from './routine/executor';
 import { executeRoutine } from './routine/executor';
 import { loadRoutineFile, validateRoutine } from './routine/loader';
@@ -1277,7 +1277,7 @@ export function createCli(options: CliOptions): Cli {
                 await cli.run();
             } catch (error) {
                 // The runtime's own uncaught-error dump, stack trace included.
-                if (process.env.APIJACK_DEBUG) throw error;
+                if (debugErrorsEnabled()) throw error;
 
                 const report = `${formatCliError(error, options.errorHint)}\n`;
 
