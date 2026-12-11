@@ -64,16 +64,31 @@ function describe(value: unknown): string {
 }
 
 /**
- * Why a session refresh failed, for the JSON report: an Error's message, a string as
- * is, any other value as itself when it serializes to JSON, else described as text.
+ * Why a session refresh failed, for the JSON report:
+ * - an API error as `{ status, body }`, its body parsed like the top-level one
+ * - a fetch Response as its status line and URL (its body can't be read here)
+ * - any other Error as its message, a string as is
+ * - any other value as itself when it serializes to JSON, else described as text
  */
 function causeValue(cause: unknown): unknown {
     if (cause === undefined || cause === null || cause === '') return undefined;
 
-    if (cause instanceof Error) return cause.message || cause.name;
+    let value: unknown = cause;
+
+    if (isApiError(cause)) {
+        value = { status: cause.status, body: parseBody(cause.body) };
+    } else if (typeof Response !== 'undefined' && cause instanceof Response) {
+        value = {
+            status: cause.status,
+            ...(cause.statusText ? { statusText: cause.statusText } : {}),
+            ...(cause.url ? { url: cause.url } : {}),
+        };
+    } else if (cause instanceof Error) {
+        return cause.message || cause.name;
+    }
 
     try {
-        if (JSON.stringify(cause) !== undefined) return cause;
+        if (JSON.stringify(value) !== undefined) return value;
     } catch {
         // Circular or BigInt: described below.
     }

@@ -141,6 +141,26 @@ describe('formatCliError: what a refresh failure leaves in cause', () => {
         expect(JSON.parse(formatCliError(err)).cause).toEqual({ status: 403, body: 'forbidden' });
     });
 
+    test('an API error as the cause has its body parsed, like the top-level one', () => {
+        const err = Object.assign(new Error('Request failed with 401'), {
+            status: 401,
+            body: '',
+            cause: { status: 403, body: '{"e":"x"}' },
+        });
+
+        expect(JSON.parse(formatCliError(err)).cause).toEqual({ status: 403, body: { e: 'x' } });
+    });
+
+    test('a fetch Response as the cause is its status line, not an empty object', () => {
+        const err = Object.assign(new Error('Request failed with 401'), {
+            status: 401,
+            body: '',
+            cause: new Response(null, { status: 503, statusText: 'Service Unavailable' }),
+        });
+
+        expect(JSON.parse(formatCliError(err)).cause).toEqual({ status: 503, statusText: 'Service Unavailable' });
+    });
+
     test('a cause that cannot be serialized is described instead of breaking the report', () => {
         const cause: Record<string, unknown> = { reason: 'loop' };
         cause.self = cause;

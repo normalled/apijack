@@ -1,5 +1,5 @@
 import { describe, test, expect, afterEach } from 'bun:test';
-import { loadProjectAuth, loadProjectCommands, loadProjectDispatchers, loadProjectErrorHint, loadProjectPlugins, loadProjectResolvers } from '../src/project-loader';
+import { errorHintLoadAdvice, loadProjectAuth, loadProjectCommands, loadProjectDispatchers, loadProjectErrorHint, loadProjectPlugins, loadProjectResolvers } from '../src/project-loader';
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -489,6 +489,26 @@ describe('loadProjectErrorHint()', () => {
                 expect(hint?.({ status: 503, body: '' })).toBe('down');
             },
         );
+    });
+
+    test('a default export that is not a function is not blamed on an unrelated helper', async () => {
+        await withHintFile('export default \'x\';\nexport function helper() {}\n', async (dir) => {
+            const warned = await captureErrors(() => loadProjectErrorHint(dir));
+
+            expect(warned).toContain('has no function as its default export');
+            expect(warned).not.toContain('helper');
+        });
+    });
+
+    test('the @apijack/core advice covers both ways the import fails', () => {
+        // With a node_modules that lacks the package:
+        expect(errorHintLoadAdvice(new Error('Cannot find package \'@apijack/core\' from \'/p/.apijack/error-hint.ts\'')))
+            .toContain('bun add -d @apijack/core');
+        // Without one, Bun fetches npm's version, which may not have the export:
+        expect(errorHintLoadAdvice(new SyntaxError(
+            'Export named \'isApiError\' not found in module \'/home/u/.bun/install/cache/@apijack/core@1.18.0@@@1/src/index.ts\'.',
+        ))).toContain('bun add -d @apijack/core');
+        expect(errorHintLoadAdvice(new Error('Unexpected token'))).toBe('');
     });
 
     test('a well-formed hint file loads without a warning', async () => {
