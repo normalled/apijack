@@ -50,7 +50,7 @@ When a routine repeats an operation N times, **always use `range` or `forEach`**
 
 ## Discover Commands First
 
-Append `-o routine-step` to any command to print it as a ready-to-use routine step instead of running it, with every available arg shown (optional ones commented out):
+Append `-o routine-step` to any command to print it as a ready-to-use routine step instead of running it, with every available arg shown (optional ones commented out). Give the command's required arguments too: a command missing one is rejected before any template is printed.
 
 ```bash
 {{cli}} todos create --title example -o routine-step

@@ -52,9 +52,9 @@ Run `<cli> generate` against a live API to produce:
 - `src/generated/types.ts` -- TypeScript interfaces from OpenAPI component schemas
 - `src/generated/client.ts` -- API client class with one method per operationId
 - `src/generated/commands.ts` -- Commander subcommands grouped by OpenAPI tags
-- `src/generated/command-map.ts` -- Lookup table mapping command paths to metadata (`queryFields` and `bodyFields` give each parameter's type and whether it is required)
+- `src/generated/command-map.ts` -- Lookup table mapping command paths to metadata (`queryFields` and `bodyFields` give each parameter's type, with arrays as `string[]` and the like, whether it is required, and its `enum` values when it has any)
 
-A query parameter the spec marks `required` becomes a Commander `requiredOption`: the command is rejected before any request when it is missing, including under `--dry-run`, `-o curl` and `-o routine-step`.
+A query parameter the spec marks `required` becomes a Commander `requiredOption`: the command is rejected before any request when it is missing, including under `--dry-run`, `-o curl` and `-o routine-step`. A query parameter or body property named like one of the CLI's own options (`--quiet`, `--table`, `--dry-run`, ...) loses `--name <value>` to the program, which reads its options anywhere on the command line. `generate` warns about each one, naming the command. When the program's option is a switch, `--name=<value>` still reaches the command; a routine can always set it, since routines call the API directly.
 
 Generated files are committed to git so the CLI works without a live API.
 
@@ -127,7 +127,7 @@ steps:
 
 ## Command Discovery with `-o routine-step`
 
-Append `-o routine-step` to any CLI command to output its YAML step definition instead of executing it. This is the primary way to discover command signatures for building routines.
+Append `-o routine-step` to any CLI command to output its YAML step definition instead of executing it. This is the primary way to discover command signatures for building routines. The command's required parameters still have to be given (path parameters as positional arguments, required query parameters and body properties as flags): without them the command is rejected before a template is printed. `describe_command` or `<command> --help` shows which they are.
 
 ```bash
 <cli> resources create --name test -o routine-step
