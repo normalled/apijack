@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { formatCliError } from '../src/cli-error';
+import { debugErrorsEnabled, formatCliError, isApiError } from '../src/cli-error';
 
 describe('formatCliError', () => {
     test('an API error is one JSON object with the response body parsed', () => {
@@ -121,5 +121,83 @@ describe('formatCliError', () => {
 
         expect(seen).toEqual([thrown]);
         expect(seen[0]).toBe(thrown);
+    });
+});
+
+describe('formatCliError: what a refresh failure leaves in cause', () => {
+    test('a string cause is kept as it is', () => {
+        const err = Object.assign(new Error('Request failed with 401'), { status: 401, body: '', cause: 'session expired' });
+
+        expect(JSON.parse(formatCliError(err)).cause).toBe('session expired');
+    });
+
+    test('an API error as the cause is kept as an object, not a string of JSON', () => {
+        const err = Object.assign(new Error('Request failed with 401'), {
+            status: 401,
+            body: '',
+            cause: { status: 403, body: 'forbidden' },
+        });
+
+        expect(JSON.parse(formatCliError(err)).cause).toEqual({ status: 403, body: 'forbidden' });
+    });
+
+    test('a cause that cannot be serialized is described instead of breaking the report', () => {
+        const cause: Record<string, unknown> = { reason: 'loop' };
+        cause.self = cause;
+        const err = Object.assign(new Error('Request failed with 401'), { status: 401, body: '', cause });
+
+        expect(JSON.parse(formatCliError(err)).cause).toContain('reason');
+    });
+});
+
+describe('formatCliError: a thrown fetch Response', () => {
+    test('is one JSON object with the status line, not an empty body', () => {
+        const res = new Response('nope', { status: 503, statusText: 'Service Unavailable' });
+
+        expect(JSON.parse(formatCliError(res))).toEqual({ status: 503, statusText: 'Service Unavailable' });
+    });
+
+    test('keeps a hint as a field', () => {
+        expect(JSON.parse(formatCliError(new Response(null, { status: 404 }), () => 'check the id')))
+            .toEqual({ status: 404, hint: 'check the id' });
+    });
+});
+
+describe('isApiError', () => {
+    test('is true for what the generated client throws', () => {
+        expect(isApiError({ status: 500, body: 'boom' })).toBe(true);
+        expect(isApiError(Object.assign(new Error('Request failed with 401'), { status: 401, body: '' }))).toBe(true);
+    });
+
+    test('is false for everything else, including a fetch Response', () => {
+        expect(isApiError(new Response('x', { status: 500 }))).toBe(false);
+        expect(isApiError({ status: '500', body: 'x' })).toBe(false);
+        expect(isApiError({ status: 500 })).toBe(false);
+        expect(isApiError(new Error('x'))).toBe(false);
+        expect(isApiError(null)).toBe(false);
+        expect(isApiError('500')).toBe(false);
+    });
+
+    test('narrows the error an ErrorHint gets', () => {
+        const hint = (error: unknown) => (isApiError(error) && error.status === 503 ? 'down for maintenance' : undefined);
+
+        expect(hint({ status: 503, body: '' })).toBe('down for maintenance');
+        expect(hint(new Error('x'))).toBeUndefined();
+    });
+});
+
+describe('debugErrorsEnabled (APIJACK_DEBUG)', () => {
+    test('is off when unset, empty, 0 or false', () => {
+        expect(debugErrorsEnabled({})).toBe(false);
+
+        for (const value of ['', '0', 'false', 'FALSE', ' 0 ']) {
+            expect(debugErrorsEnabled({ APIJACK_DEBUG: value })).toBe(false);
+        }
+    });
+
+    test('is on for 1, true and any other value', () => {
+        for (const value of ['1', 'true', 'yes', 'anything']) {
+            expect(debugErrorsEnabled({ APIJACK_DEBUG: value })).toBe(true);
+        }
     });
 });

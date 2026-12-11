@@ -63,8 +63,9 @@ export interface CliOptions {
     /** Ship apijack's built-in skills alongside `skillsDir`. Default true. */
     builtinSkills?: boolean;
     /** This CLI's advice for an error it recognizes, added to what `main()` prints
-     *  for a failed command. Gets the error as thrown (`{ status, body }` for a
-     *  failed API response); returns the advice, or undefined. */
+     *  for a failed command. Gets the error as thrown, as `unknown`; `isApiError(error)`
+     *  narrows a failed API response to `ApiError` (`{ status, body, cause? }`).
+     *  Returns the advice, or undefined. */
     errorHint?: ErrorHint;
 }
 

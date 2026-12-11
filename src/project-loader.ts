@@ -166,11 +166,28 @@ export async function loadProjectErrorHint(apijackDir: string): Promise<ErrorHin
     if (!existsSync(hintPath)) return undefined;
 
     try {
-        const hint = (await import(hintPath)).default;
+        const mod = await import(hintPath) as Record<string, unknown>;
 
-        return typeof hint === 'function' ? hint : undefined;
+        if (typeof mod.default === 'function') return mod.default as ErrorHint;
+
+        // Loaded, but nothing to call: say so, or the hints are just silently missing.
+        // Name the likeliest misplaced hint: a function export named like one, else any.
+        const functions = Object.keys(mod).filter(key => key !== 'default' && typeof mod[key] === 'function');
+        const named = functions.find(key => /hint/i.test(key)) ?? functions[0];
+        console.error(
+            named
+                ? `Warning: ${hintPath} exports "${named}" by name; error hints need it as the default export (export default ${named}).`
+                : `Warning: ${hintPath} has no function as its default export; error hints are off.`,
+        );
+
+        return undefined;
     } catch (err) {
-        process.stderr.write(`Warning: failed to load error hint from ${hintPath}: ${err}\n`);
+        // A value import (`isApiError`) needs the package in the project, which a
+        // project on the global apijack binary usually doesn't have.
+        const missingCore = /Cannot find (package|module) '@apijack\/core'/.test(String(err))
+            ? ' It imports @apijack/core, which isn\'t installed in this project: run `bun add -d @apijack/core`, or import only types from it (`import type`).'
+            : '';
+        console.error(`Warning: failed to load error hint from ${hintPath}: ${err}${missingCore}`);
 
         return undefined;
     }

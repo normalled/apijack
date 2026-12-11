@@ -402,9 +402,98 @@ describe('loadProjectErrorHint()', () => {
         });
     });
 
-    test('ignores a default export that is not a function', async () => {
+    /** Run `fn`, returning what it wrote through console.error. */
+    async function captureErrors(fn: () => Promise<unknown>): Promise<string> {
+        const lines: string[] = [];
+        const orig = console.error;
+        console.error = (...args: unknown[]) => lines.push(args.join(' '));
+
+        try {
+            await fn();
+        } finally {
+            console.error = orig;
+        }
+
+        return lines.join('\n');
+    }
+
+    test('ignores a default export that is not a function, and says so', async () => {
         await withHintFile('export default \'not a function\';\n', async (dir) => {
-            expect(await loadProjectErrorHint(dir)).toBeUndefined();
+            let hint: unknown = 'unset';
+            const warned = await captureErrors(async () => {
+                hint = await loadProjectErrorHint(dir);
+            });
+
+            expect(hint).toBeUndefined();
+            expect(warned).toContain('error-hint.ts has no function as its default export');
+        });
+    });
+
+    test('a hint exported only by name gets a warning that names the fix', async () => {
+        await withHintFile('export const errorHint = () => \'x\';\n', async (dir) => {
+            let hint: unknown = 'unset';
+            const warned = await captureErrors(async () => {
+                hint = await loadProjectErrorHint(dir);
+            });
+
+            expect(hint).toBeUndefined();
+            expect(warned).toContain('exports "errorHint" by name');
+            expect(warned).toContain('export default errorHint');
+        });
+    });
+
+    test('the warning names the export that looks like the hint, not a helper beside it', async () => {
+        await withHintFile(
+            'export function isMaintenance() { return false; }\nexport const errorHint = () => \'x\';\n',
+            async (dir) => {
+                const warned = await captureErrors(() => loadProjectErrorHint(dir));
+
+                expect(warned).toContain('exports "errorHint" by name');
+            },
+        );
+    });
+
+    test('a hint that imports @apijack/core where it is not installed gets an install hint', async () => {
+        await withHintFile(
+            'import { isApiError } from \'@apijack/core\';\nexport default (e) => (isApiError(e) ? \'x\' : undefined);\n',
+            async (dir) => {
+                // An empty node_modules: the package is missing, and Bun, which only
+                // auto-installs where there is no node_modules, won't fetch it.
+                mkdirSync(join(dir, 'node_modules'));
+                let hint: unknown = 'unset';
+                const warned = await captureErrors(async () => {
+                    hint = await loadProjectErrorHint(dir);
+                });
+
+                expect(hint).toBeUndefined();
+                expect(warned).toContain('failed to load error hint');
+                expect(warned).toContain('bun add -d @apijack/core');
+            },
+        );
+    });
+
+    test('the documented form, a type-only import, loads where @apijack/core is not installed', async () => {
+        await withHintFile(
+            'import type { ErrorHint } from \'@apijack/core\';\n'
+            + 'const errorHint: ErrorHint = (error) =>\n'
+            + '  typeof error === \'object\' && error !== null && \'status\' in error && error.status === 503 ? \'down\' : undefined;\n'
+            + 'export default errorHint;\n',
+            async (dir) => {
+                mkdirSync(join(dir, 'node_modules'));
+                let hint: ((e: unknown) => string | undefined) | undefined;
+                const warned = await captureErrors(async () => {
+                    hint = await loadProjectErrorHint(dir);
+                });
+
+                expect(warned).toBe('');
+                expect(hint?.({ status: 503, body: '' })).toBe('down');
+            },
+        );
+    });
+
+    test('a well-formed hint file loads without a warning', async () => {
+        await withHintFile('export default () => undefined;\n', async (dir) => {
+            expect(await captureErrors(() => loadProjectErrorHint(dir))).toBe('');
         });
     });
 });

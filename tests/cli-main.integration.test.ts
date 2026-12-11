@@ -28,6 +28,9 @@ async function runEntry(args: string[], env: Record<string, string> = {}): Promi
         stderr: 'pipe',
         env: {
             ...process.env,
+            // Off unless a test turns it on: a caller's own APIJACK_DEBUG would swap the
+            // readable reports these tests check for the runtime's stack dump.
+            APIJACK_DEBUG: '',
             // os.homedir() reads USERPROFILE on Windows, HOME elsewhere.
             HOME: fakeHome,
             USERPROFILE: fakeHome,
@@ -124,5 +127,14 @@ describe('cli.main() in a CLI with its own entry point', () => {
 
         expect(exitCode).toBe(1);
         expect(stderr).toContain('ownbin.ts');
+    });
+
+    test('APIJACK_DEBUG=0 and APIJACK_DEBUG=false leave the readable report on', async () => {
+        for (const value of ['0', 'false']) {
+            const { stderr, exitCode } = await runEntry(['plain-fail'], { APIJACK_DEBUG: value });
+
+            expect(exitCode).toBe(1);
+            expect(stderr).toBe('error: plain failure\n');
+        }
     });
 });
