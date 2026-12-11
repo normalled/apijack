@@ -20,6 +20,7 @@ export const generateTool = defineTool({
             );
         }
 
-        return textResult(stdout);
+        // Warnings (e.g. a parameter whose flag the program takes) go to stderr.
+        return textResult(stderr ? `${stdout}${stdout.endsWith('\n') ? '' : '\n'}${stderr}` : stdout);
     },
 });
