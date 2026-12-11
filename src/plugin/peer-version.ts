@@ -57,8 +57,8 @@ export function loadPluginPeerInfo(
 
             return { declaredRange: range, packagePath: pkgPath };
         } catch (e) {
-            process.stderr.write(
-                `Warning: failed to read peer info from ${pkgPath}: ${(e as Error).message}\n`,
+            console.error(
+                `Warning: failed to read peer info from ${pkgPath}: ${(e as Error).message}`,
             );
 
             return { declaredRange: undefined, packagePath: pkgPath };

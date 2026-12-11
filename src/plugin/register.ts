@@ -49,7 +49,7 @@ export function registerPluginCommand(
     plugin.hook('preAction', () => {
         const message = "'plugin' is deprecated and will be removed in a future major release.";
 
-        process.stderr.write(`${message} Skills: run '${displayName} skills install'.\n`);
+        console.error(`${message} Skills: run '${displayName} skills install'.`);
     });
 
     plugin

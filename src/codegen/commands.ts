@@ -156,7 +156,7 @@ export function generateCommands(
         'import { Command, Option } from "commander";',
         'import type { ApiClient } from "./client";',
         '',
-        'type OutputHandler = (result: unknown) => void;',
+        'type OutputHandler = (result: unknown) => void | Promise<void>;',
         '',
         'export function registerGeneratedCommands(program: Command, client: ApiClient, onResult: OutputHandler): void {',
     ];
@@ -416,7 +416,7 @@ export function generateCommands(
                 lines.push(
                     `      const result = await client.${methodName}(${callArgs.join(', ')});`,
                 );
-                lines.push('      onResult(result);');
+                lines.push('      await onResult(result);');
                 lines.push('    });');
 
                 // For commands with variant props, configure help to show hidden options with --verbose
