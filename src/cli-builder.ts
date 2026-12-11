@@ -88,11 +88,38 @@ export interface RunRoutineOptions {
 /** Still registered, but left out of the bare command listing. */
 const DEPRECATED_COMMANDS = new Set(['plugin']);
 
+/**
+ * Hidden: print the project's own commands as JSON and exit. The MCP list_commands
+ * tool reads this instead of the --help layout (#212).
+ */
+export const CUSTOM_COMMANDS_JSON_FLAG = '--custom-commands-json'; // list-commands.ts has a copy: keep in step
+
+/** Every command under `root`, at any depth. */
+function allCommands(root: Command): Command[] {
+    return root.commands.flatMap(cmd => [cmd, ...allCommands(cmd)]);
+}
+
+/** The first non-empty line of a description, trimmed at its ends only. */
+function firstDescriptionLine(description: string): string {
+    return description.split('\n').map(line => line.trim()).find(Boolean) ?? '';
+}
+
+/** A command's path from the program down, e.g. `reports weekly`. */
+function commandPath(cmd: Command): string {
+    const names: string[] = [];
+
+    for (let c: Command | null = cmd; c?.parent; c = c.parent) names.unshift(c.name());
+
+    return names.join(' ');
+}
+
 function showCustomHelp(
     program: Command,
     displayName: string,
     showAll: boolean,
-    customCommandNames: Set<string>,
+    /** Every Command a project registrar added, so a second command in one file
+     *  counts, and a generated group with a project subcommand hooked on doesn't. */
+    customCommands: ReadonlySet<Command>,
     /** The built-in Command instances, so an API group that happens to share a
      *  built-in's name (e.g. `mcp` once the built-in is off) isn't listed as one. */
     builtinCommands: ReadonlySet<Command>,
@@ -116,9 +143,9 @@ function showCustomHelp(
     const core = program.commands.filter(
         c => builtinCommands.has(c) && (showAll || !DEPRECATED_COMMANDS.has(c.name())),
     );
-    const custom = program.commands.filter(c => !builtinCommands.has(c) && customCommandNames.has(c.name()));
+    const custom = program.commands.filter(c => !builtinCommands.has(c) && customCommands.has(c));
     const api = program.commands.filter(
-        c => !builtinCommands.has(c) && !customCommandNames.has(c.name()) && c.name() !== 'help',
+        c => !builtinCommands.has(c) && !customCommands.has(c) && c.name() !== 'help',
     );
 
     if (core.length > 0) {
@@ -130,12 +157,10 @@ function showCustomHelp(
     }
 
     if (custom.length > 0) {
-        // The MCP list_commands tool reads this section; keep its heading and its
-        // one-command-per-line shape in step (hence only a description's first line).
         console.log('\nCustom Commands:');
 
         for (const cmd of custom) {
-            console.log(`  ${cmd.name().padEnd(30)} ${cmd.description().split('\n')[0]}`);
+            console.log(`  ${cmd.name().padEnd(30)} ${firstDescriptionLine(cmd.description())}`);
         }
     }
 
@@ -718,7 +743,9 @@ export function createCli(options: CliOptions): Cli {
             ]);
             const isVersion = leadingOptions.some(o => o.flag === '--version' || o.flag === '-V');
             const isHelpOrVersion = isVersion
-                || process.argv.includes('--help') || process.argv.includes('-h');
+                || process.argv.includes('--help') || process.argv.includes('-h')
+                // Like help: only lists commands, so no setup prompt and no session.
+                || (process.argv.length === 3 && process.argv[2] === CUSTOM_COMMANDS_JSON_FLAG);
 
             if (
                 !resolved
@@ -1000,28 +1027,35 @@ export function createCli(options: CliOptions): Cli {
             // Track the actual Command instances each registrar adds (not just the logical name),
             // so the hook still fires if the registrar names its subcommand differently.
             const requiresAuthCommands = new Set<Command>();
+            // Every Command a project registrar adds, at any depth: a second command in
+            // one file, and a subcommand hooked onto a generated group (but not the group).
+            const customCommands = new Set<Command>();
 
             for (const { registrar, requiresAuth } of consumerCommands) {
-                const before = new Set(program.commands);
+                const before = new Set(allCommands(program));
                 // When auth is not configured, ctx is null. Consumers should only touch ctx
                 // inside action callbacks (which won't run until run() is further along).
                 registrar(program, ctx ?? (null as unknown as CliContext));
 
-                if (effectiveRequiresAuth(requiresAuth)) {
-                    for (const cmd of program.commands) {
-                        if (!before.has(cmd)) requiresAuthCommands.add(cmd);
-                    }
+                for (const cmd of allCommands(program)) {
+                    if (before.has(cmd)) continue;
+
+                    customCommands.add(cmd);
+
+                    // At any depth, so a subcommand hooked onto a generated group gets
+                    // its session even though the group itself doesn't need one.
+                    if (effectiveRequiresAuth(requiresAuth)) requiresAuthCommands.add(cmd);
                 }
             }
 
             if (requiresAuthCommands.size > 0 && !skipAuthResolution) {
                 program.hook('preAction', async (_thisCommand, actionCommand) => {
-                    let cmd: Command = actionCommand;
+                    for (let cmd: Command | null = actionCommand; cmd && cmd !== program; cmd = cmd.parent) {
+                        if (requiresAuthCommands.has(cmd)) {
+                            await resolveSession();
 
-                    while (cmd.parent && cmd.parent !== program) cmd = cmd.parent;
-
-                    if (requiresAuthCommands.has(cmd)) {
-                        await resolveSession();
+                            return;
+                        }
                     }
                 });
             }
@@ -1196,6 +1230,17 @@ export function createCli(options: CliOptions): Cli {
                 });
             }
 
+            if (process.argv.length === 3 && process.argv[2] === CUSTOM_COMMANDS_JSON_FLAG) {
+                // From the tree as it ends up, in its order: a command one registrar added
+                // and a later one removed is gone. Hidden commands stay hidden here too.
+                const isHidden = (cmd: Command) => (cmd as unknown as { _hidden?: boolean })._hidden === true;
+                const listing = allCommands(program)
+                    .filter(cmd => customCommands.has(cmd) && !isHidden(cmd))
+                    .map(cmd => ({ path: commandPath(cmd), description: firstDescriptionLine(cmd.description()) }));
+                await writeOut(`${JSON.stringify(listing)}\n`);
+                process.exit(0);
+            }
+
             // 12. Custom help — intercept no command (past any leading program
             // options) and --help. --version, and any option this program would
             // reject, go to Commander.
@@ -1207,8 +1252,7 @@ export function createCli(options: CliOptions): Cli {
 
             if (commandArgs.length === 0 && !isVersion && leadingAccepted) {
                 const showAll = leadingOptions.some(o => isHelpFlag(o.flag));
-                const customCommandNames = new Set(consumerCommands.map(c => c.name));
-                showCustomHelp(program, displayName, showAll, customCommandNames, builtinCommands);
+                showCustomHelp(program, displayName, showAll, customCommands, builtinCommands);
                 process.exit(0);
             }
 

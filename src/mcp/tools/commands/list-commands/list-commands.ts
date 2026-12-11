@@ -5,28 +5,70 @@ import { textResult } from '../../../utils/text-result';
 import { getGeneratedDir } from '../../../utils/get-generated-dir';
 import { runCli } from '../../../utils/run-cli';
 
-/** The heading showCustomHelp (cli-builder.ts) puts above a project's hand-written commands. */
-const CUSTOM_COMMANDS_HEADING = 'Custom Commands:';
+/** The hidden flag a CLI answers with its project's own commands as JSON. A copy of
+ *  CUSTOM_COMMANDS_JSON_FLAG in cli-builder.ts, which this tool doesn't import: keep in step. */
+const CUSTOM_COMMANDS_JSON_FLAG = '--custom-commands-json';
 
 /**
- * Hand-written commands are not in the command map, so read them off the CLI's
- * own --help. A CLI that cannot be run just lists none.
+ * How long to wait for the CLI to list its commands: a command file that hangs at
+ * import must not hang the tool. Mutable so tests needn't wait the full time.
  */
-async function customCommandLines(ctx: McpContext): Promise<string[]> {
+export const listCommandsConfig = { customCommandsTimeoutMs: 10_000 };
+
+interface CustomCommand {
+    path: string;
+    description: string;
+}
+
+/**
+ * Hand-written commands are not in the command map, so ask the CLI for them. A CLI
+ * that can't be run, fails, hangs or answers with something else just lists none.
+ */
+async function customCommands(ctx: McpContext, timeoutMs: number): Promise<CustomCommand[]> {
     try {
-        const { stdout, exitCode } = await runCli(ctx.cliInvocation, ['--help'], ctx.projectRoot ?? undefined);
+        const { stdout, exitCode } = await runCli(
+            ctx.cliInvocation,
+            [CUSTOM_COMMANDS_JSON_FLAG],
+            ctx.projectRoot ?? undefined,
+            { timeoutMs },
+        );
 
         if (exitCode !== 0) return [];
 
-        const section = stdout.split(`\n${CUSTOM_COMMANDS_HEADING}\n`)[1]?.split('\n\n')[0] ?? '';
+        // The listing is the last line: anything a project file prints while it
+        // loads (a console.log at import) comes before it.
+        const lastLine = stdout.trimEnd().split('\n').pop() ?? '';
+        const parsed: unknown = JSON.parse(lastLine);
 
-        return section.split('\n').filter(Boolean).map((line) => {
-            const [name, ...description] = line.trim().split(/\s+/);
+        if (!Array.isArray(parsed)) return [];
 
-            return [name, ...(description.length > 0 ? [`- ${description.join(' ')}`] : []), '[custom]'].join('  ');
-        });
+        return parsed.filter((entry): entry is CustomCommand =>
+            typeof entry?.path === 'string' && entry.path !== '' && typeof entry.description === 'string');
     } catch {
         return [];
+    }
+}
+
+function customLine({ path, description }: CustomCommand): string {
+    return [path, ...(description ? [`- ${description}`] : []), '[custom]'].join('  ');
+}
+
+type CommandMap = Record<
+    string,
+    {
+        operationId: string;
+        pathParams: string[];
+        queryParams: string[];
+        hasBody: boolean;
+        description?: string;
+    }
+>;
+
+async function loadCommandMap(ctx: McpContext): Promise<CommandMap | null> {
+    try {
+        return (await import(resolve(getGeneratedDir(ctx), 'command-map'))).commandMap ?? null;
+    } catch {
+        return null;
     }
 }
 
@@ -37,62 +79,51 @@ export const listCommandsTool = defineTool({
         filter: z.string().optional().describe('Optional prefix to filter commands, e.g. "admin" or "todos"'),
     },
     handler: async (params, ctx) => {
-        try {
-            const mapPath = resolve(getGeneratedDir(ctx), 'command-map');
-            const mapModule = await import(mapPath);
-            const commandMap: Record<
-                string,
-                {
-                    operationId: string;
-                    pathParams: string[];
-                    queryParams: string[];
-                    hasBody: boolean;
-                    description?: string;
-                }
-            > = mapModule.commandMap;
+        const [commandMap, custom] = await Promise.all([
+            loadCommandMap(ctx),
+            customCommands(ctx, listCommandsConfig.customCommandsTimeoutMs),
+        ]);
 
-            let entries = Object.entries(commandMap);
-            let customLines = await customCommandLines(ctx);
-
-            if (params.filter) {
-                const prefix = params.filter.toLowerCase();
-                entries = entries.filter(([path]) =>
-                    path.toLowerCase().startsWith(prefix),
-                );
-                customLines = customLines.filter(line => line.toLowerCase().startsWith(prefix));
-            }
-
-            if (entries.length === 0 && customLines.length === 0) {
-                return textResult(
-                    params.filter
-                        ? `No commands found matching "${params.filter}".`
-                        : 'No commands available. Run generate first.',
-                );
-            }
-
-            const lines = entries.map(([path, info]) => {
-                const parts = [path];
-
-                if (info.description) parts.push(`- ${info.description}`);
-
-                if (info.pathParams.length > 0)
-                    parts.push(`[path: ${info.pathParams.join(', ')}]`);
-
-                if (info.queryParams.length > 0)
-                    parts.push(`[query: ${info.queryParams.join(', ')}]`);
-
-                if (info.hasBody) parts.push('[has body]');
-
-                return parts.join('  ');
-            });
-
-            return textResult([...lines, ...customLines].join('\n'));
-        } catch {
+        // A project with only hand-written commands still has something to list.
+        if (!commandMap && custom.length === 0) {
             return textResult(
                 'Command map not available. Run generate first.\n'
                 + `Looked in: ${getGeneratedDir(ctx)}/command-map.ts`,
                 true,
             );
         }
+
+        const prefix = params.filter?.toLowerCase();
+        const matches = (path: string) => !prefix || path.toLowerCase().startsWith(prefix);
+        const entries = Object.entries(commandMap ?? {}).filter(([path]) => matches(path));
+        const customMatches = custom.filter(cmd => matches(cmd.path));
+
+        const note = commandMap ? [] : ['(No generated API commands: run generate to add them.)'];
+
+        if (entries.length === 0 && customMatches.length === 0) {
+            return textResult(
+                params.filter
+                    ? [`No commands found matching "${params.filter}".`, ...note].join('\n')
+                    : 'No commands available. Run generate first.',
+            );
+        }
+
+        const lines = entries.map(([path, info]) => {
+            const parts = [path];
+
+            if (info.description) parts.push(`- ${info.description}`);
+
+            if (info.pathParams.length > 0)
+                parts.push(`[path: ${info.pathParams.join(', ')}]`);
+
+            if (info.queryParams.length > 0)
+                parts.push(`[query: ${info.queryParams.join(', ')}]`);
+
+            if (info.hasBody) parts.push('[has body]');
+
+            return parts.join('  ');
+        });
+
+        return textResult([...lines, ...customMatches.map(customLine), ...note].join('\n'));
     },
 });

@@ -292,6 +292,58 @@ describe('custom command requiresAuth + ctx.saveSession / ctx.resolveSession', (
         expect(sessionAtAction).not.toBeNull();
     });
 
+    test('requiresAuth reaches a subcommand hooked onto a group another file registered', async () => {
+        const cli = createCli(makeOptions({ configPath }));
+
+        let sessionAtAction: unknown = 'unset';
+
+        // Stands in for a generated group: registered first, needs no session itself.
+        cli.command('admin', (program) => {
+            program.command('admin').command('list').action(() => {});
+        });
+        cli.command(
+            'admin-audit',
+            (program, ctx) => {
+                program.commands.find(c => c.name() === 'admin')!.command('audit').action(() => {
+                    sessionAtAction = ctx.session;
+                });
+            },
+            { requiresAuth: true },
+        );
+
+        process.argv = ['node', 'testcli', 'admin', 'audit'];
+
+        await captureOutput(() => cli.run());
+
+        expect(sessionAtAction).not.toBeNull();
+        expect(sessionAtAction).toHaveProperty('headers');
+    });
+
+    test('a requiresAuth subcommand does not give its non-auth siblings a session', async () => {
+        const cli = createCli(makeOptions({ configPath }));
+
+        let sessionAtAction: unknown = 'unset';
+
+        cli.command('admin', (program, ctx) => {
+            program.command('admin').command('list').action(() => {
+                sessionAtAction = ctx.session;
+            });
+        });
+        cli.command(
+            'admin-audit',
+            (program) => {
+                program.commands.find(c => c.name() === 'admin')!.command('audit').action(() => {});
+            },
+            { requiresAuth: true },
+        );
+
+        process.argv = ['node', 'testcli', 'admin', 'list'];
+
+        await captureOutput(() => cli.run());
+
+        expect(sessionAtAction).toBeNull();
+    });
+
     test('ctx.resolveSession() populates ctx.session on demand', async () => {
         const cli = createCli(makeOptions({ configPath }));
 
@@ -417,5 +469,77 @@ steps:
         await captureOutput(() => cli.run());
 
         expect(sessionInHandler).toBeNull();
+    });
+});
+
+describe('--custom-commands-json', () => {
+    let originalArgv: string[];
+    let originalExit: typeof process.exit;
+    let originalWrite: typeof process.stdout.write;
+    let written: string;
+
+    beforeEach(() => {
+        originalArgv = process.argv;
+        originalExit = process.exit;
+        originalWrite = process.stdout.write;
+        written = '';
+        (process as unknown as { exit: (code?: number) => void }).exit = (code?: number) => {
+            throw new Error(`process.exit(${code ?? 0})`);
+        };
+        process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+            written += String(chunk);
+            // writeOut() waits for this callback.
+            (rest.find(a => typeof a === 'function') as (() => void) | undefined)?.();
+
+            return true;
+        }) as never;
+    });
+
+    afterEach(() => {
+        process.argv = originalArgv;
+        process.stdout.write = originalWrite;
+        (process as unknown as { exit: typeof process.exit }).exit = originalExit;
+    });
+
+    async function listing(configure: (cli: ReturnType<typeof createCli>) => void): Promise<unknown> {
+        const cli = createCli(makeOptions({ configPath: join(tmpdir(), `apijack-none-${Date.now()}`, 'config.json') }));
+        configure(cli);
+        process.argv = ['node', 'testcli', '--custom-commands-json'];
+        await captureOutput(() => cli.run());
+
+        return JSON.parse(written);
+    }
+
+    test('lists every command the project registered, with paths, in tree order', async () => {
+        expect(await listing((cli) => {
+            cli.command('reports', (program) => {
+                const reports = program.command('reports').description('Reports');
+                reports.command('weekly').description('\n  Weekly report\nmore');
+            });
+        })).toEqual([
+            { path: 'reports', description: 'Reports' },
+            { path: 'reports weekly', description: 'Weekly report' },
+        ]);
+    });
+
+    test('a command a later file removed is not listed', async () => {
+        expect(await listing((cli) => {
+            cli.command('doomed', (program) => {
+                program.command('doomed');
+            });
+            cli.command('remover', (program) => {
+                program.commands.splice(program.commands.findIndex(c => c.name() === 'doomed'), 1);
+                program.command('kept');
+            });
+        })).toEqual([{ path: 'kept', description: '' }]);
+    });
+
+    test('hidden commands stay hidden', async () => {
+        expect(await listing((cli) => {
+            cli.command('tools', (program) => {
+                program.command('secret', { hidden: true });
+                program.command('visible').command('internal', { hidden: true });
+            });
+        })).toEqual([{ path: 'visible', description: '' }]);
     });
 });

@@ -208,7 +208,7 @@ A leading `--config <name>` runs a single invocation against any environment in 
 
 ## MCP Server
 
-Run `<cli> mcp` to start a Model Context Protocol server, exposing all CLI commands as MCP tools for use with AI agents and editors. `list_commands` also lists the project's hand-written commands, marked `[custom]`; `<command> --help` through `run_commands` shows their arguments.
+Run `<cli> mcp` to start a Model Context Protocol server, exposing all CLI commands as MCP tools for use with AI agents and editors. `list_commands` also lists the project's hand-written commands, subcommands included, marked `[custom]`, even before `generate` has run; `<command> --help` through `run_commands` shows their arguments. It gets them from the CLI's hidden `--custom-commands-json` flag, and gives up after 10 seconds if the CLI doesn't answer.
 
 A CLI can turn it off with `disableCommands` — see "Turning off built-in commands" above.
 

@@ -2,12 +2,12 @@ import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { listCommandsTool } from '../src/mcp/tools/commands/list-commands/list-commands';
+import { listCommandsConfig, listCommandsTool } from '../src/mcp/tools/commands/list-commands/list-commands';
 
 /**
- * list_commands must include a project's hand-written commands (#205). It reads
- * them off the real CLI's --help, so this runs against bin/apijack.ts with a
- * fixture project: a change to the help layout that hides them fails here.
+ * list_commands must include a project's hand-written commands (#205, #212). It asks
+ * the real CLI for them (`--custom-commands-json`), so this runs against
+ * bin/apijack.ts with fixture projects.
  */
 
 const repoRoot = join(import.meta.dir, '..');
@@ -50,8 +50,45 @@ beforeAll(() => {
 };
 `,
     );
-    // The generated half of the listing, from the list-commands fixture map.
+    // One file, several commands: a group with a subcommand, and a second top-level one.
+    writeFileSync(
+        join(projectRoot, '.apijack', 'commands', 'reports.ts'),
+        `export default (program) => {
+    const reports = program.command('reports').description('Reports');
+    reports.command('weekly').description('Weekly   report,  spacing kept').action(() => {});
+    program.command('export-all').description('\\n\\n  Export everything\\nmore detail').action(() => {});
+};
+`,
+    );
+    // A project file that prints while it loads: the listing must survive it.
+    writeFileSync(
+        join(projectRoot, '.apijack', 'commands', 'noisy.ts'),
+        `console.log('loading noisy.ts');
+export default (program) => {
+    program.command('noisy').description('Prints at import').action(() => {});
+};
+`,
+    );
+    // A subcommand hooked onto a generated group: the subcommand is custom, the group isn't.
+    writeFileSync(
+        join(projectRoot, '.apijack', 'commands', 'admin-audit.ts'),
+        `export default (program) => {
+    program.commands.find(c => c.name() === 'admin').command('audit').description('Audit admins').action(() => {});
+};
+`,
+    );
+    // The generated half of the listing, from the list-commands fixture map, plus
+    // hand-written generated commands so the CLI has an \`admin\` group to hook onto.
     cpSync(join(repoRoot, 'src', 'mcp', 'tools', 'commands', 'list-commands', 'fixtures'), generatedDir, { recursive: true });
+    writeFileSync(
+        join(generatedDir, 'commands.ts'),
+        `export function registerGeneratedCommands(program) {
+    const admin = program.command('admin');
+    admin.command('list').description('List admins').action(() => {});
+}
+`,
+    );
+    writeFileSync(join(generatedDir, 'client.ts'), 'export class ApiClient { constructor() {} }\n');
 
     process.env.HOME = fakeHome;
     process.env.USERPROFILE = fakeHome;
@@ -88,14 +125,44 @@ describe('MCP list_commands in a project with custom commands', () => {
         expect(await list('ping')).toBe('ping  [custom]');
     });
 
-    test('a multi-line description is listed by its first line, and hides no other command', async () => {
+    test('every command a project file registers is listed, at any depth, and nothing else', async () => {
         const lines = (await list()).split('\n');
 
         expect(lines.filter(l => l.endsWith('[custom]')).sort()).toEqual([
+            'admin audit  - Audit admins  [custom]',
+            'export-all  - Export everything  [custom]',
             'import-pets  - Import pets from a CSV file  [custom]',
+            'noisy  - Prints at import  [custom]',
             'notes  - Export notes  [custom]',
             'ping  [custom]',
+            'reports  - Reports  [custom]',
+            'reports weekly  - Weekly   report,  spacing kept  [custom]',
         ]);
+    });
+
+    test('the filter matches a subcommand by its full path', async () => {
+        expect(await list('reports weekly')).toBe('reports weekly  - Weekly   report,  spacing kept  [custom]');
+    });
+
+    test("--help's Custom Commands section uses the same classification", async () => {
+        const proc = Bun.spawn([process.execPath, binPath, '--help'], { cwd: projectRoot, stdout: 'pipe', stderr: 'pipe' });
+        const help = await new Response(proc.stdout).text();
+        await proc.exited;
+        const section = help.split('\nCustom Commands:\n')[1]?.split('\n\n')[0] ?? '';
+        const names = section.split('\n').map(line => line.trim().split(/\s+/)[0]).filter(Boolean).sort();
+
+        // The second command in reports.ts is here; the generated admin group is not.
+        expect(names).toEqual(['export-all', 'import-pets', 'noisy', 'notes', 'ping', 'reports']);
+        // A description that starts with blank lines shows its first non-empty line.
+        expect(section).toMatch(/export-all\s+Export everything$/m);
+    });
+
+    test('a generated group with a project subcommand on it is not listed as custom', async () => {
+        const lines = (await list('admin')).split('\n');
+
+        expect(lines).toContain('admin list  - List admins');
+        expect(lines).toContain('admin audit  - Audit admins  [custom]');
+        expect(lines.some(l => l.startsWith('admin  '))).toBe(false);
     });
 
     test('custom commands follow the generated ones in the full listing', async () => {
@@ -115,4 +182,76 @@ describe('MCP list_commands in a project with custom commands', () => {
         expect(text).toContain('admin list');
         expect(text).not.toContain('[custom]');
     });
+});
+
+/** A second fixture project, with its own command files and nothing generated. */
+function makeProject(name: string, commands: Record<string, string>): string {
+    const root = join(projectRoot, name);
+    mkdirSync(join(root, '.apijack', 'commands'), { recursive: true });
+    writeFileSync(join(root, '.apijack.json'), JSON.stringify({ name }));
+
+    for (const [file, source] of Object.entries(commands)) {
+        writeFileSync(join(root, '.apijack', 'commands', file), source);
+    }
+
+    return root;
+}
+
+async function listIn(root: string): Promise<{ text: string; isError?: boolean }> {
+    const result = await listCommandsTool.handler({}, {
+        cliName: 'apijack',
+        cliInvocation: [process.execPath, binPath],
+        generatedDir: join(root, '.apijack', 'generated'),
+        routinesDir: join(root, '.apijack', 'routines'),
+        projectRoot: root,
+    });
+
+    return { text: result.content[0].text, isError: result.isError };
+}
+
+describe('MCP list_commands without generated code, or with a CLI that hangs', () => {
+    test('a project with custom commands and no generated code lists them, with a note to run generate', async () => {
+        const root = makeProject('custom-only-cli', {
+            'hello.ts': "export default (program) => { program.command('hello').description('Say hello').action(() => {}); };\n",
+        });
+        const { text, isError } = await listIn(root);
+
+        expect(isError).toBeUndefined();
+        expect(text).toBe('hello  - Say hello  [custom]\n(No generated API commands: run generate to add them.)');
+
+        // A filter that matches nothing keeps the note: the commands may just not be generated yet.
+        const filtered = await listCommandsTool.handler({ filter: 'pets' }, {
+            cliName: 'apijack',
+            cliInvocation: [process.execPath, binPath],
+            generatedDir: join(root, '.apijack', 'generated'),
+            routinesDir: join(root, '.apijack', 'routines'),
+            projectRoot: root,
+        });
+
+        expect(filtered.content[0].text)
+            .toBe('No commands found matching "pets".\n(No generated API commands: run generate to add them.)');
+    });
+
+    test('a CLI that hangs while loading its commands does not hang the tool', async () => {
+        const root = makeProject('hanging-cli', {
+            'stuck.ts': 'await new Promise(() => {});\nexport default () => {};\n',
+        });
+        const saved = listCommandsConfig.customCommandsTimeoutMs;
+        listCommandsConfig.customCommandsTimeoutMs = 1500;
+
+        try {
+            const started = Date.now();
+            const { text, isError } = await listIn(root);
+            const elapsed = Date.now() - started;
+
+            // It waited for the timeout (the CLI didn't just fail fast), and no longer.
+            expect(elapsed).toBeGreaterThanOrEqual(1500);
+            expect(elapsed).toBeLessThan(5000);
+            // Nothing generated and no custom commands could be read.
+            expect(isError).toBe(true);
+            expect(text).toContain('Command map not available');
+        } finally {
+            listCommandsConfig.customCommandsTimeoutMs = saved;
+        }
+    }, 15_000);
 });
