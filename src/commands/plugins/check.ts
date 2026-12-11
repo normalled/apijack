@@ -36,7 +36,7 @@ export function registerCheck(
             }
 
             if (errors.length === 0) {
-                process.stdout.write('All plugins OK.\n');
+                console.log('All plugins OK.');
                 process.exit(0);
             } else {
                 for (const msg of errors) console.error(msg);

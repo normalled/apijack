@@ -68,6 +68,10 @@ export default tseslint.config(
           message: "Use isatty(1) / isatty(2) from 'tty': on Bun, reading process.stdout / process.stderr makes the fd non-blocking and cuts off piped output (#204).",
         },
         {
+          selector: "CallExpression[callee.property.name='write'][callee.object.type='MemberExpression'][callee.object.object.name='process'][callee.object.property.name='stdout']",
+          message: 'Use writeOut from src/output.ts (or console.log for short text): on Bun, process.stdout.write makes fd 1 non-blocking, and a later console.log to a pipe is cut off past 64 KB (#210).',
+        },
+        {
           selector: "CallExpression[callee.property.name='write'][callee.object.type='MemberExpression'][callee.object.object.name='process'][callee.object.property.name='stderr']",
           message: 'Use console.error: on Bun, process.stderr.write makes fd 2 non-blocking, which cuts off large output under `2>&1 |` (#210).',
         },

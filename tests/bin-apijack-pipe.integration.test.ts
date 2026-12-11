@@ -49,7 +49,19 @@ beforeAll(() => {
 `,
     );
 
-    // Generated commands, hand-written: they hand a large result to the CLI's
+    // A project hook that prints after every command, as a consumer might.
+    writeFileSync(
+        join(apijackDir, 'commands', 'done-marker.ts'),
+        `export default (program) => {
+    program.hook('postAction', () => {
+        if (process.env.PRINT_DONE_MARKER) console.log('DONE-MARKER');
+    });
+};
+`,
+    );
+
+    // Generated commands, hand-written the way codegen wrote them before #210,
+    // which didn't await onResult: they hand a large result to the CLI's
     // output handler, which prints it as JSON or, with --table, as a table.
     writeFileSync(
         join(apijackDir, 'generated', 'commands.ts'),
@@ -126,7 +138,7 @@ afterAll(() => {
 async function pipeThrough(
     args: string,
     reader: string,
-    opts: { aliases?: Record<string, string>; bin?: string } = {},
+    opts: { aliases?: Record<string, string>; bin?: string; env?: Record<string, string> } = {},
 ): Promise<{ received: string; exitCode: number }> {
     if (opts.aliases) {
         writeFileSync(join(apijackDir, 'aliases.json'), JSON.stringify(opts.aliases));
@@ -149,6 +161,7 @@ async function pipeThrough(
             // os.homedir() reads USERPROFILE on Windows, HOME elsewhere.
             HOME: fakeHome,
             USERPROFILE: fakeHome,
+            ...opts.env,
             APIJACK_SKIP_UPDATE: '1',
             APIJACK_URL: 'http://localhost:9999',
             APIJACK_USER: 'fixture-user',
@@ -208,6 +221,27 @@ describe.skipIf(process.platform === 'win32')('bin/apijack.ts output through a p
         const { received } = await pipeThrough('big-list', '(sleep 0.3; grep -c "\\"row ")', { bin: ownBinPath });
 
         expect(Number(received)).toBe(ROWS);
+    });
+
+    test("a project's postAction hook prints after the command's output, not inside or instead of it", async () => {
+        const { received } = await pipeThrough(
+            'big-list',
+            '(sleep 0.3; cat)',
+            { env: { PRINT_DONE_MARKER: '1' } },
+        );
+
+        expect(received.match(/"row /g)?.length).toBe(ROWS);
+        expect(received.endsWith('DONE-MARKER')).toBe(true);
+    });
+
+    test.skipIf(process.platform !== 'linux')('a failed write to stdout (> /dev/full) is a one-line error and exit 1', async () => {
+        const errFile = join(projectRoot, '.full-stderr');
+        const { received, exitCode } = await pipeThrough(`big-list >/dev/full 2>"${errFile}"`, 'cat');
+        const stderr = await Bun.file(errFile).text();
+
+        expect(received).toBe('');
+        expect(stderr.trim()).toMatch(/^Error: could not write output: .+$/);
+        expect(exitCode).toBe(1);
     });
 
     test('a reader that stops early (| head) is not an error: exit 0, nothing on stderr', async () => {

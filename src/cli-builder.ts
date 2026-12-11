@@ -1035,6 +1035,14 @@ export function createCli(options: CliOptions): Cli {
 
             if (offerSkillsAfterRegistration) await offerSkills();
 
+            // Code generated before #210 doesn't await onResult, so a command's output can
+            // still be on its way out when its action returns. Commander runs postAction
+            // hooks newest first, so this one, added after the project's commands, runs
+            // before any postAction hook of theirs: what they print comes after the output.
+            program.hook('postAction', async () => {
+                await Promise.all(pendingOutput);
+            });
+
             // 11. Build dispatcher
             let commandMap:
                 | Record<

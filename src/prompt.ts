@@ -8,8 +8,8 @@ import { isatty } from 'tty';
  * `process.stdout` would also leave fd 1 non-blocking for the command that
  * follows, cutting off its output past 64 KB (#210).
  */
-function promptOutput(): NodeJS.WriteStream {
-    return isatty(1) ? process.stdout : process.stderr;
+export function promptOutput(stdoutIsTTY: boolean = isatty(1)): NodeJS.WriteStream {
+    return stdoutIsTTY ? process.stdout : process.stderr;
 }
 
 export function prompt(message: string, defaultValue?: string): Promise<string> {

@@ -22,11 +22,17 @@ export function writeOut(text: string): Promise<void> {
         // Without a listener, the EPIPE a closed reader causes is an uncaught
         // exception: a stack dump and exit 1 for `mycli things list | head`.
         process.stdout.on('error', (err: NodeJS.ErrnoException) => {
-            if (err.code !== 'EPIPE') throw err;
+            if (err.code === 'EPIPE') return;
+
+            // Anything else (ENOSPC on `> /dev/full`) is a real failure: one line, exit 1.
+            console.error(`Error: could not write output: ${err.message}`);
+            process.exitCode = 1;
         });
     }
 
     return new Promise((resolve) => {
+        // The one sanctioned write: the callback is what makes it safe.
+        // eslint-disable-next-line no-restricted-syntax
         process.stdout.write(text, () => resolve());
     });
 }
