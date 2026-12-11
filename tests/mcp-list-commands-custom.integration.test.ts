@@ -234,6 +234,19 @@ describe('MCP list_commands without generated code, or with a CLI that hangs', (
             .toBe('No commands found matching "pets".\n(No generated API commands: run generate to add them.)');
     });
 
+    test('a command file that fails to register is skipped, and the listing says so', async () => {
+        const root = makeProject('broken-file-cli', {
+            'hello.ts': "export default (program) => { program.command('hello').description('Say hello').action(() => {}); };\n",
+            // Hooks onto a generated group that doesn't exist until generate has run.
+            'audit.ts': "export default (program) => { program.commands.find(c => c.name() === 'admin').command('audit'); };\n",
+        });
+        const { text, isError } = await listIn(root);
+
+        expect(isError).toBeUndefined();
+        expect(text).toContain('hello  - Say hello  [custom]');
+        expect(text).toContain('(Project commands: some may be missing or fail to run (project command "audit" failed to register:');
+    });
+
     test('a CLI that hangs while loading its commands does not hang the tool', async () => {
         const root = makeProject('hanging-cli', {
             'stuck.ts': 'await new Promise(() => {});\nexport default () => {};\n',

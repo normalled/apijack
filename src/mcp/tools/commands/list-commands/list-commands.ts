@@ -52,9 +52,15 @@ async function customCommands(
 
         if (!Array.isArray(parsed)) throw new Error('not a list');
 
+        // A project command file that failed to register is skipped and reported on stderr.
+        const failed = result.stderr.split('\n').filter(line => line.startsWith('Warning: project command '));
+
         return {
             commands: parsed.filter((entry): entry is CustomCommand =>
                 typeof entry?.path === 'string' && entry.path !== '' && typeof entry.description === 'string'),
+            ...(failed.length > 0
+                ? { problem: `some may be missing or fail to run (${failed.map(line => line.replace(/^Warning: /, '')).join('; ')})` }
+                : {}),
         };
     } catch {
         return { commands: [], problem: 'its answer was not a command listing' };
@@ -95,7 +101,9 @@ export const listCommandsTool = defineTool({
             loadCommandMap(ctx),
             customCommands(ctx, listCommandsConfig.customCommandsTimeoutMs),
         ]);
-        const problemNote = problem ? [`(Project commands could not be listed: ${problem}.)`] : [];
+        const problemNote = problem
+            ? [custom.length > 0 ? `(Project commands: ${problem}.)` : `(Project commands could not be listed: ${problem}.)`]
+            : [];
 
         // A project with only hand-written commands still has something to list.
         if (!commandMap && custom.length === 0) {
@@ -116,7 +124,7 @@ export const listCommandsTool = defineTool({
             return textResult(
                 params.filter
                     ? [`No commands found matching "${params.filter}".`, ...note].join('\n')
-                    : 'No commands available. Run generate first.',
+                    : ['No commands available. Run generate first.', ...problemNote].join('\n'),
             );
         }
 

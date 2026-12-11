@@ -276,7 +276,7 @@ The `.apijack/` directory at a project root is auto-loaded when the CLI runs ins
 
 | Path | Purpose |
 |------|---------|
-| `.apijack/commands/<name>.ts` | Extra CLI subcommands (`default: (program, ctx) => void`) |
+| `.apijack/commands/<name>.ts` | Extra CLI subcommands (`default: (program, ctx) => void`; may be async, and is awaited, so a promise that never settles holds up the CLI) |
 | `.apijack/dispatchers/<name>.ts` | Handle non-API commands invoked from routines (`default: (args, posArgs, ctx) => Promise<unknown>`) |
 | `.apijack/resolvers/<name>.ts` | Custom `$_*(...)` routine functions |
 | `.apijack/auth.ts` | Project-level `AuthStrategy` and optional `onChallenge` |

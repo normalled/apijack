@@ -1038,7 +1038,7 @@ export function createCli(options: CliOptions): Cli {
             // one file, and a subcommand hooked onto a generated group (but not the group).
             const customCommands = new Set<Command>();
 
-            for (const { registrar, requiresAuth } of consumerCommands) {
+            for (const { name, registrar, requiresAuth } of consumerCommands) {
                 const before = new Set(allCommands(program));
                 // When auth is not configured, ctx is null. Consumers should only touch ctx
                 // inside action callbacks (which won't run until run() is further along).
@@ -1048,7 +1048,10 @@ export function createCli(options: CliOptions): Cli {
                 } catch (err) {
                     // Listing only: one broken file (say, one that hooks onto a generated
                     // group before `generate` has run) mustn't hide every other command.
+                    // Said on stderr, which list_commands passes on.
                     if (!isCustomCommandsListing) throw err;
+
+                    console.error(`Warning: project command "${name}" failed to register: ${err instanceof Error ? err.message : String(err)}`);
                 }
 
                 for (const cmd of allCommands(program)) {
